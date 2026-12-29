@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -5,8 +6,23 @@ using UnityEngine;
 public static class BuildGraveyardEditor
 {
     private const string RootName = "Generated Graveyard";
-    private const float HalfSize = 15f;
     private const float GroundY = 0.005f;
+    private const float PathWidth = 4f;
+
+    private struct MapPoint
+    {
+        public float u, v;
+        public MapPoint(float u, float v) { this.u = u; this.v = v; }
+    }
+
+    private static readonly MapPoint[][] Paths =
+    {
+        new[] { new MapPoint(0,0), new MapPoint(0,7.4f), new MapPoint(-44.8f,7.4f) },
+        new[] { new MapPoint(-44.8f,-6), new MapPoint(-44.8f,27.4f) },
+        new[] { new MapPoint(-28.7f,7.4f), new MapPoint(-28.7f,43.4f) },
+        new[] { new MapPoint(-48,25.8f), new MapPoint(-1,25.8f) },
+        new[] { new MapPoint(-3.9f,25.8f), new MapPoint(-3.9f,37), new MapPoint(-28.7f,37) }
+    };
 
     [MenuItem("Tools/Build Graveyard")]
     private static void BuildGraveyard()
@@ -18,138 +34,288 @@ public static class BuildGraveyardEditor
             return;
         }
 
-        GameObject existing = GameObject.Find(RootName);
-        if (existing != null) Undo.DestroyObjectImmediate(existing);
+        GameObject previous = GameObject.Find(RootName);
+        if (previous != null) Undo.DestroyObjectImmediate(previous);
         GameObject root = new GameObject(RootName);
         Undo.RegisterCreatedObjectUndo(root, "Build Graveyard");
         root.transform.position = room.transform.position;
         Transform yard = root.transform;
 
-        Material earth = Mat("Graveyard Earth", new Color(0.20f, 0.16f, 0.12f));
-        Material grass = Mat("Night Grass", new Color(0.14f, 0.19f, 0.12f));
-        Material stone = Mat("Aged Grave Stone", new Color(0.34f, 0.34f, 0.31f));
-        Material stoneAlt = Mat("Pale Weathered Stone", new Color(0.43f, 0.41f, 0.36f));
-        Material stoneDark = Mat("Dark Grave Stone", new Color(0.25f, 0.27f, 0.25f));
-        Material iron = Mat("Rusty Gate Iron", new Color(0.25f, 0.12f, 0.075f), 0.45f);
-        Material bark = Mat("Dead Tree Bark", new Color(0.18f, 0.14f, 0.11f));
-        Material pathMat = Mat("Packed Dirt Path", new Color(0.29f, 0.23f, 0.16f));
+        Material earth = Mat("Cold Graveyard Dirt", new Color(0.20f, 0.21f, 0.20f));
+        Material grass = Mat("Dead Blue Grey Grass", new Color(0.22f, 0.25f, 0.22f));
+        Material path = Mat("Packed Cemetery Path", new Color(0.28f, 0.27f, 0.24f));
+        Material stoneA = Mat("Weathered Headstone", new Color(0.38f, 0.40f, 0.39f));
+        Material stoneB = Mat("Dark Headstone", new Color(0.27f, 0.30f, 0.30f));
+        Material stoneC = Mat("Pale Headstone", new Color(0.45f, 0.45f, 0.42f));
+        Material iron = Mat("Cold Rusted Iron", new Color(0.22f, 0.19f, 0.17f), 0.35f);
+        Material bark = Mat("Bare Tree Bark", new Color(0.20f, 0.20f, 0.19f));
+        Material towerMat = Mat("Clock Tower Stone", new Color(0.31f, 0.33f, 0.34f));
+        Material clock = Mat("Clock Face", new Color(0.62f, 0.62f, 0.56f));
+        Material dark = Mat("Deep Recess", new Color(0.07f, 0.085f, 0.09f));
 
-        // Ground surfaces sit below the room's raised wooden floor.
-        Make(yard, "Graveyard Dirt Ground", PrimitiveType.Plane, new Vector3(0, 0, 0), new Vector3(3, 1, 3), earth, true);
-        Make(yard, "Sparse Grass Ground", PrimitiveType.Plane, new Vector3(0, GroundY + 0.006f, 0), new Vector3(2.92f, 1, 2.92f), grass, false);
-        Make(yard, "Clear Dirt Path", PrimitiveType.Cube, new Vector3(0, GroundY + 0.025f, -9.6f), new Vector3(3.2f, 0.04f, 10.6f), pathMat, false);
-
+        MapPoint yardCenter = new MapPoint(-22f, 16.2f);
+        Vector3 groundCenter = ToWorld(yardCenter);
+        Make(yard, "Dirt Ground", PrimitiveType.Plane, groundCenter + Vector3.up * -0.055f, new Vector3(6f, 1f, 5.45f), earth, true);
+        Make(yard, "Dead Grass Ground", PrimitiveType.Plane, groundCenter + Vector3.up * GroundY, new Vector3(5.98f, 1f, 5.43f), grass, false);
+        BuildPaths(yard, path, iron);
         BuildFence(yard, iron);
-        BuildGate(yard, iron);
-
-        Vector3[] gravePositions =
-        {
-            new Vector3(-5.3f,0,-6.0f),new Vector3(-8.4f,0,-6.5f),new Vector3(-11.2f,0,-5.6f),new Vector3(-5.6f,0,-10.0f),new Vector3(-9f,0,-10.8f),
-            new Vector3(-12f,0,-10.4f),new Vector3(-5.2f,0,0f),new Vector3(-8.3f,0,1.2f),new Vector3(-11.3f,0,2.2f),new Vector3(-6f,0,6.1f),
-            new Vector3(5.3f,0,-6.0f),new Vector3(8.4f,0,-6.5f),new Vector3(11.2f,0,-5.6f),new Vector3(5.6f,0,-10.0f),new Vector3(9f,0,-10.8f),
-            new Vector3(12f,0,-10.4f),new Vector3(5.2f,0,0f),new Vector3(8.3f,0,1.2f),new Vector3(11.3f,0,2.2f),new Vector3(6f,0,6.1f)
-        };
-        for (int i = 0; i < gravePositions.Length; i++)
-            BuildHeadstone(yard, i, gravePositions[i], i % 3, new[] { stone, stoneAlt, stoneDark }[i % 3], iron);
-
-        BuildTree(yard, "Dead Tree West", new Vector3(-12.2f, 0, 7.5f), bark);
-        BuildTree(yard, "Dead Tree East", new Vector3(12.1f, 0, 8.0f), bark);
-        BuildTree(yard, "Dead Tree North", new Vector3(2.2f, 0, 12.1f), bark);
+        BuildTower(yard, towerMat, clock, dark);
+        BuildExitGate(yard, iron);
+        MakeEmpty(yard, "FireSpot", new MapPoint(-3.9f, 15.5f));
+        MakeEmpty(yard, "TokenSpot", new MapPoint(-44.8f, -6f));
+        FillPlots(yard, stoneA, stoneB, stoneC, iron, bark);
 
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        RenderSettings.ambientLight = new Color(0.11f, 0.13f, 0.19f);
+        RenderSettings.ambientLight = new Color(0.13f, 0.15f, 0.19f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogColor = new Color(0.055f, 0.07f, 0.105f);
-        RenderSettings.fogDensity = 0.012f;
+        RenderSettings.fogColor = new Color(0.12f, 0.15f, 0.20f);
+        RenderSettings.fogDensity = 0.055f;
         RenderSettings.skybox = null;
-        Camera[] cameras = Object.FindObjectsByType<Camera>(FindObjectsSortMode.None);
-        foreach (Camera camera in cameras) { camera.clearFlags = CameraClearFlags.SolidColor; camera.backgroundColor = new Color(0.025f, 0.035f, 0.065f); }
+        foreach (Camera camera in Object.FindObjectsByType<Camera>(FindObjectsSortMode.None))
+        {
+            camera.clearFlags = CameraClearFlags.SolidColor;
+            camera.backgroundColor = new Color(0.035f, 0.045f, 0.065f);
+        }
         GameObject moon = new GameObject("Graveyard Moonlight");
         Undo.RegisterCreatedObjectUndo(moon, "Add Moonlight");
         moon.transform.SetParent(yard, false);
         moon.transform.rotation = Quaternion.Euler(38f, -28f, 0f);
         Light light = moon.AddComponent<Light>();
         light.type = LightType.Directional;
-        light.color = new Color(0.58f, 0.67f, 0.88f);
-        light.intensity = 0.32f;
-        light.shadows = LightShadows.Soft;
-        light.shadowStrength = 0.35f;
+        light.color = new Color(0.62f, 0.70f, 0.88f);
+        light.intensity = 0.24f;
+        light.shadows = LightShadows.Hard;
+        light.shadowStrength = 0.28f;
 
         EditorSceneManager.MarkSceneDirty(room.scene);
         Selection.activeGameObject = root;
-        Debug.Log("Graveyard built. Use Tools > Build Graveyard to rebuild it.");
+        Debug.Log("Graveyard built from the door-relative map. Run Tools > Build Graveyard to replace it.");
+    }
+
+    // Map v runs outward through the door (-Z in the room); positive u is the player's right (-X).
+    private static Vector3 ToWorld(MapPoint p) { return new Vector3(-p.u, GroundY, -5f - p.v); }
+
+    private static void BuildPaths(Transform parent, Material path, Material edge)
+    {
+        for (int route = 0; route < Paths.Length; route++)
+        {
+            MapPoint[] points = Paths[route];
+            for (int i = 0; i < points.Length - 1; i++)
+            {
+                MapPoint a = points[i], b = points[i + 1];
+                Vector3 wa = ToWorld(a), wb = ToWorld(b);
+                Vector3 delta = wb - wa;
+                Vector3 mid = (wa + wb) * 0.5f;
+                bool horizontal = Mathf.Abs(a.v - b.v) < 0.001f;
+                Vector3 size = horizontal ? new Vector3(delta.magnitude, 0.035f, PathWidth) : new Vector3(PathWidth, 0.035f, delta.magnitude);
+                Make(parent, "Path " + route + " Segment " + i, PrimitiveType.Cube, mid, size, path, false);
+                List<Vector2> blocked = new List<Vector2>();
+                CollectCrossings(a, b, horizontal, blocked);
+                List<Vector2> spans = OpenSpans(delta.magnitude, blocked);
+                Vector3 side = horizontal ? Vector3.forward * (PathWidth * 0.5f + 0.075f) : Vector3.right * (PathWidth * 0.5f + 0.075f);
+                for (int span = 0; span < spans.Count; span++)
+                {
+                    float start = spans[span].x, end = spans[span].y;
+                    Vector3 along = delta.normalized;
+                    Vector3 edgeMid = wa + along * ((start + end) * 0.5f) + Vector3.up * 0.42f;
+                    AddPathEdge(parent, "Path Edge", edgeMid + side, end - start, horizontal, edge);
+                    AddPathEdge(parent, "Path Edge", edgeMid - side, end - start, horizontal, edge);
+                }
+            }
+        }
+    }
+
+    private static void CollectCrossings(MapPoint a, MapPoint b, bool horizontal, List<Vector2> blocked)
+    {
+        float lo = horizontal ? Mathf.Min(a.u, b.u) : Mathf.Min(a.v, b.v);
+        float hi = horizontal ? Mathf.Max(a.u, b.u) : Mathf.Max(a.v, b.v);
+        for (int r = 0; r < Paths.Length; r++)
+            for (int i = 0; i < Paths[r].Length - 1; i++)
+            {
+                MapPoint c = Paths[r][i], d = Paths[r][i + 1];
+                bool otherHorizontal = Mathf.Abs(c.v - d.v) < 0.001f;
+                if (horizontal == otherHorizontal) continue;
+                float coord = horizontal ? c.u : c.v;
+                float cross = horizontal ? a.v : a.u;
+                float otherLo = horizontal ? Mathf.Min(c.v, d.v) : Mathf.Min(c.u, d.u);
+                float otherHi = horizontal ? Mathf.Max(c.v, d.v) : Mathf.Max(c.u, d.u);
+                if (coord < lo || coord > hi || cross < otherLo || cross > otherHi) continue;
+                float along = horizontal ? Mathf.Abs(coord - a.u) : Mathf.Abs(coord - a.v);
+                blocked.Add(new Vector2(along - PathWidth * 0.5f - 0.12f, along + PathWidth * 0.5f + 0.12f));
+            }
+    }
+
+    private static List<Vector2> OpenSpans(float length, List<Vector2> blocked)
+    {
+        blocked.Sort((x, y) => x.x.CompareTo(y.x));
+        List<Vector2> spans = new List<Vector2>();
+        float cursor = 0f;
+        for (int i = 0; i < blocked.Count; i++)
+        {
+            float start = Mathf.Clamp(blocked[i].x, 0f, length);
+            float end = Mathf.Clamp(blocked[i].y, 0f, length);
+            if (start > cursor + 0.2f) spans.Add(new Vector2(cursor, start));
+            cursor = Mathf.Max(cursor, end);
+        }
+        if (length > cursor + 0.2f) spans.Add(new Vector2(cursor, length));
+        return spans;
+    }
+
+    private static void AddPathEdge(Transform parent, string name, Vector3 p, float length, bool horizontal, Material mat)
+    {
+        Vector3 size = horizontal ? new Vector3(length, 0.84f, 0.15f) : new Vector3(0.15f, 0.84f, length);
+        Make(parent, name, PrimitiveType.Cube, p, size, mat, true);
     }
 
     private static void BuildFence(Transform parent, Material iron)
     {
-        // Continuous colliders keep the player inside; the front center is occupied by closed gate leaves.
-        FenceRun(parent, "West Fence", new Vector3(-HalfSize, 0, 0), new Vector3(0.24f, 2.2f, 30), iron);
-        FenceRun(parent, "East Fence", new Vector3(HalfSize, 0, 0), new Vector3(0.24f, 2.2f, 30), iron);
-        FenceRun(parent, "North Fence", new Vector3(0, 0, HalfSize), new Vector3(30, 2.2f, 0.24f), iron);
-        FenceRun(parent, "South Fence Left", new Vector3(-8.5f, 0, -HalfSize), new Vector3(13, 2.2f, 0.24f), iron);
-        FenceRun(parent, "South Fence Right", new Vector3(8.5f, 0, -HalfSize), new Vector3(13, 2.2f, 0.24f), iron);
+        // Perimeter is u=-52..8 and v=-11..43.4, with a four metre gate opening.
+        FenceRun(parent, "West Boundary", new MapPoint(-52, 16.2f), 54.4f, false, iron);
+        FenceRun(parent, "East Boundary", new MapPoint(8, 16.2f), 54.4f, false, iron);
+        FenceRun(parent, "South Boundary", new MapPoint(-22, -11), 60f, true, iron);
+        FenceRun(parent, "North Boundary West", new MapPoint(-41.35f, 43.4f), 21.3f, true, iron);
+        FenceRun(parent, "North Boundary East", new MapPoint(-9.35f, 43.4f), 34.7f, true, iron);
     }
 
-    private static void FenceRun(Transform parent, string name, Vector3 center, Vector3 size, Material mat)
+    private static void FenceRun(Transform parent, string name, MapPoint center, float length, bool alongU, Material mat)
     {
-        Make(parent, name + " Lower Rail", PrimitiveType.Cube, center + Vector3.up * 0.45f, new Vector3(size.x, 0.14f, size.z), mat, true);
-        Make(parent, name + " Upper Rail", PrimitiveType.Cube, center + Vector3.up * 1.95f, new Vector3(size.x, 0.14f, size.z), mat, true);
-        bool alongZ = size.z > size.x;
-        int count = 31;
-        for (int i = 0; i < count; i++)
+        Vector3 c = ToWorld(center);
+        Vector3 railSize = alongU ? new Vector3(length, 0.14f, 0.14f) : new Vector3(0.14f, 0.14f, length);
+        Make(parent, name + " Lower Rail", PrimitiveType.Cube, c + Vector3.up * 0.45f, railSize, mat, true);
+        Make(parent, name + " Upper Rail", PrimitiveType.Cube, c + Vector3.up * 1.9f, railSize, mat, true);
+        int count = Mathf.CeilToInt(length / 1.15f);
+        for (int i = 0; i <= count; i++)
         {
-            float offset = -14.5f + i * (29f / (count - 1));
-            Vector3 p = center + (alongZ ? Vector3.forward : Vector3.right) * offset + Vector3.up * 1.1f;
-            Make(parent, name + " Picket", PrimitiveType.Cube, p, alongZ ? new Vector3(0.09f, 2.2f, 0.09f) : new Vector3(0.09f, 2.2f, 0.09f), mat, true);
+            float offset = -length * 0.5f + length * i / count;
+            Vector3 p = c + (alongU ? Vector3.left : Vector3.back) * offset + Vector3.up * 1.1f;
+            Make(parent, name + " Picket", PrimitiveType.Cube, p, new Vector3(0.09f, 2.2f, 0.09f), mat, true);
         }
     }
 
-    private static void BuildGate(Transform parent, Material iron)
+    private static void BuildExitGate(Transform parent, Material iron)
     {
+        Vector3 center = ToWorld(new MapPoint(-28.7f, 43.4f));
         for (int side = 0; side < 2; side++)
         {
-            float x = side == 0 ? -2f : 2f;
-            Make(parent, "Closed Gate Leaf " + (side == 0 ? "Left" : "Right"), PrimitiveType.Cube,
-                new Vector3(x, 1.05f, -HalfSize), new Vector3(3.95f, 2.1f, 0.16f), iron, true);
-            for (int i = 0; i < 9; i++)
-                Make(parent, "Gate Bar", PrimitiveType.Cube, new Vector3(x - 1.8f + i * 0.45f, 1.05f, -HalfSize - 0.11f), new Vector3(0.08f, 2.05f, 0.08f), iron, false);
+            float x = (side == 0 ? -1f : 1f) * 1f;
+            Make(parent, "Exit Gate Closed Leaf " + (side == 0 ? "Left" : "Right"), PrimitiveType.Cube,
+                center + new Vector3(x, 1.35f, 0), new Vector3(2f, 2.7f, 0.18f), iron, true);
+            for (int i = 0; i < 5; i++)
+                Make(parent, "Exit Gate Bar", PrimitiveType.Cube, center + new Vector3(x - 0.8f + i * 0.4f, 1.35f, -0.11f), new Vector3(0.07f, 2.6f, 0.08f), iron, false);
         }
-        Make(parent, "Gate Center Latch", PrimitiveType.Cube, new Vector3(0, 1.12f, -15.14f), new Vector3(0.18f, 0.5f, 0.12f), iron, false);
-        for (int i = 0; i < 3; i++)
-            Make(parent, "Empty Gate Symbol Slot " + (i + 1).ToString("00"), PrimitiveType.Cube,
-                new Vector3(-1.15f + i * 1.15f, 1.45f, -15.105f), new Vector3(0.42f, 0.58f, 0.035f), Mat("Gate Slot Recess", new Color(0.09f, 0.075f, 0.065f)), false);
+        Make(parent, "Exit Gate Latch", PrimitiveType.Cube, center + new Vector3(0, 1.4f, -0.15f), new Vector3(0.15f, 0.45f, 0.12f), iron, false);
     }
 
-    private static void BuildHeadstone(Transform parent, int index, Vector3 pos, int shape, Material stone, Material crossMat)
+    private static void BuildTower(Transform parent, Material stone, Material clock, Material dark)
     {
-        string id = (index + 1).ToString("00");
-        float h = 0.9f + (index % 4) * 0.08f;
-        if (shape == 0)
-            Make(parent, "Headstone " + id + " Rectangular", PrimitiveType.Cube, pos + Vector3.up * (h * 0.5f), new Vector3(0.74f, h, 0.22f), stone, true);
-        else if (shape == 1)
+        Vector3 p = ToWorld(new MapPoint(-42f, 34f));
+        Make(parent, "Clock Tower Base", PrimitiveType.Cube, p + Vector3.up * 0.6f, new Vector3(5.2f, 1.2f, 5.2f), stone, true);
+        Make(parent, "Clock Tower", PrimitiveType.Cube, p + Vector3.up * 5f, new Vector3(4.2f, 8.8f, 4.2f), stone, true);
+        Make(parent, "Clock Tower Roof", PrimitiveType.Cylinder, p + Vector3.up * 9.8f, new Vector3(4.9f, 1.2f, 4.9f), dark, false);
+        Make(parent, "Clock Face", PrimitiveType.Cylinder, p + new Vector3(0, 6.6f, 2.12f), new Vector3(1.65f, 0.14f, 1.65f), clock, false).transform.rotation = Quaternion.Euler(90, 0, 0);
+        Make(parent, "Clock Hand Vertical", PrimitiveType.Cube, p + new Vector3(0, 6.65f, 2.28f), new Vector3(0.07f, 1.12f, 0.07f), dark, false);
+        Make(parent, "Clock Hand Horizontal", PrimitiveType.Cube, p + new Vector3(0.28f, 6.65f, 2.28f), new Vector3(0.62f, 0.07f, 0.07f), dark, false);
+        Make(parent, "Clock Tower Closed Door", PrimitiveType.Cube, p + new Vector3(0, 1.5f, 2.13f), new Vector3(1.45f, 2.8f, 0.2f), dark, true);
+    }
+
+    private static void FillPlots(Transform parent, Material stoneA, Material stoneB, Material stoneC, Material iron, Material bark)
+    {
+        System.Random random = new System.Random(12483);
+        int placed = 0, attempts = 0;
+        while (placed < 110 && attempts++ < 1800)
         {
-            Make(parent, "Headstone " + id + " Arched", PrimitiveType.Cube, pos + Vector3.up * (h * 0.42f), new Vector3(0.72f, h * 0.84f, 0.22f), stone, true);
-            Make(parent, "Headstone " + id + " Arch Cap", PrimitiveType.Sphere, pos + Vector3.up * (h * 0.83f), new Vector3(0.72f, 0.38f, 0.22f), stone, false);
+            float u = -50f + (float)random.NextDouble() * 56f;
+            float v = -9f + (float)random.NextDouble() * 50f;
+            if (NearPath(u, v, 3.6f) || Distance(u, v, -42, 34) < 5f || Distance(u, v, -28.7f, 43.4f) < 3f ||
+                Distance(u, v, -44.8f, -6f) < 2f || Distance(u, v, -3.9f, 15.5f) < 2f) continue;
+            int shape = placed % 3;
+            Material stone = shape == 0 ? stoneA : shape == 1 ? stoneB : stoneC;
+            float h = 0.8f + (float)random.NextDouble() * 0.65f;
+            Vector3 p = ToWorld(new MapPoint(u, v));
+            if (shape == 0) Make(parent, "Headstone Rectangular", PrimitiveType.Cube, p + Vector3.up * h * 0.5f, new Vector3(0.72f, h, 0.22f), stone, true);
+            else if (shape == 1)
+            {
+                Make(parent, "Headstone Arched", PrimitiveType.Cube, p + Vector3.up * h * 0.4f, new Vector3(0.72f, h * 0.8f, 0.22f), stone, true);
+                Make(parent, "Headstone Arch Cap", PrimitiveType.Sphere, p + Vector3.up * h * 0.8f, new Vector3(0.72f, 0.36f, 0.22f), stone, false);
+            }
+            else Make(parent, "Headstone Tapered", PrimitiveType.Cylinder, p + Vector3.up * h * 0.5f, new Vector3(0.56f, h * 0.5f, 0.22f), stone, true);
+            if (placed % 4 == 0) BuildCross(parent, p + Vector3.up * (h + 0.35f), iron, placed / 4 < 5, placed / 4);
+            placed++;
         }
-        else
-            Make(parent, "Headstone " + id + " Tapered", PrimitiveType.Cylinder, pos + Vector3.up * (h * 0.5f), new Vector3(0.55f, h * 0.5f, 0.22f), stone, true);
 
-        GameObject cross = new GameObject(index < 5 ? "Grave Cross Upside Down " + id : "Grave Cross " + id);
-        Undo.RegisterCreatedObjectUndo(cross, "Create Grave Cross");
-        cross.transform.SetParent(parent, false);
-        cross.transform.localPosition = pos + Vector3.up * (h + 0.35f);
-        if (index < 5) cross.transform.rotation = Quaternion.Euler(0f, 0f, 180f);
-        Make(cross.transform, "Cross Upright", PrimitiveType.Cube, new Vector3(0, 0.28f, 0), new Vector3(0.12f, 0.65f, 0.12f), crossMat, false);
-        Make(cross.transform, "Cross Arms", PrimitiveType.Cube, new Vector3(0, 0.34f, 0), new Vector3(0.42f, 0.12f, 0.12f), crossMat, false);
+        // Low tombs are kept clear of every path.
+        int tombs = 0;
+        for (int i = 0; i < 16 && tombs < 12; i++)
+        {
+            float u = -49f + (i % 4) * 13.5f;
+            float v = -5f + (i / 4) * 11.5f;
+            if (NearPath(u, v, 5f) || Distance(u, v, -42, 34) < 6f) continue;
+            Vector3 p = ToWorld(new MapPoint(u, v));
+            Make(parent, "Old Tomb Plinth", PrimitiveType.Cube, p + Vector3.up * 0.55f, new Vector3(2.3f, 1.1f, 1.35f), stoneB, true);
+            Make(parent, "Old Tomb Lid", PrimitiveType.Cube, p + Vector3.up * 1.18f, new Vector3(2.45f, 0.18f, 1.5f), stoneA, false);
+            tombs++;
+        }
+
+        // A deterministic scatter of broad, bare trees interrupts long views between plots.
+        int trees = 0;
+        for (int i = 0; i < 230 && trees < 64; i++)
+        {
+            float u = -50f + (float)random.NextDouble() * 56f;
+            float v = -9f + (float)random.NextDouble() * 50f;
+            if (NearPath(u, v, 5.4f) || Distance(u, v, -42, 34) < 7f || Distance(u, v, -28.7f, 43.4f) < 4f) continue;
+            BuildTree(parent, ToWorld(new MapPoint(u, v)), bark, trees);
+            trees++;
+        }
     }
 
-    private static void BuildTree(Transform parent, string name, Vector3 p, Material bark)
+    private static void BuildCross(Transform parent, Vector3 p, Material mat, bool inverted, int index)
     {
-        Make(parent, name + " Trunk", PrimitiveType.Cylinder, p + Vector3.up * 2.1f, new Vector3(0.3f, 2.1f, 0.3f), bark, true);
-        Make(parent, name + " Branch A", PrimitiveType.Cylinder, p + new Vector3(-0.55f, 3.1f, 0), new Vector3(0.13f, 1.15f, 0.13f), bark, false).transform.rotation = Quaternion.Euler(0, 0, 52);
-        Make(parent, name + " Branch B", PrimitiveType.Cylinder, p + new Vector3(0.48f, 2.8f, 0.1f), new Vector3(0.12f, 1f, 0.12f), bark, false).transform.rotation = Quaternion.Euler(0, 0, -48);
-        Make(parent, name + " Branch C", PrimitiveType.Cylinder, p + new Vector3(0, 3.8f, 0.25f), new Vector3(0.1f, 0.85f, 0.1f), bark, false).transform.rotation = Quaternion.Euler(30, 0, 12);
+        GameObject cross = new GameObject(inverted ? "Cross Upside Down " + index.ToString("00") : "Grave Cross " + index.ToString("00"));
+        cross.transform.SetParent(parent, false);
+        cross.transform.localPosition = p;
+        if (inverted) cross.transform.localRotation = Quaternion.Euler(0, 0, 180);
+        Make(cross.transform, "Cross Stem", PrimitiveType.Cube, new Vector3(0, 0.26f, 0), new Vector3(0.12f, 0.62f, 0.12f), mat, false);
+        Make(cross.transform, "Cross Arms", PrimitiveType.Cube, new Vector3(0, 0.32f, 0), new Vector3(0.42f, 0.12f, 0.12f), mat, false);
+    }
+
+    private static void BuildTree(Transform parent, Vector3 p, Material bark, int index)
+    {
+        float height = 5.2f + (index % 4) * 0.45f;
+        Make(parent, "Bare Tree Trunk", PrimitiveType.Cylinder, p + Vector3.up * height * 0.5f, new Vector3(0.42f, height * 0.5f, 0.42f), bark, true);
+        Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(-0.75f, height * 0.68f, 0), new Vector3(0.18f, 1.8f, 0.18f), bark, false).transform.rotation = Quaternion.Euler(0, 0, 48);
+        Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(0.85f, height * 0.78f, 0.08f), new Vector3(0.17f, 2f, 0.17f), bark, false).transform.rotation = Quaternion.Euler(0, 0, -46);
+        Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(-0.15f, height * 0.92f, 0.2f), new Vector3(0.14f, 1.6f, 0.14f), bark, false).transform.rotation = Quaternion.Euler(25, 0, 18);
+    }
+
+    private static bool NearPath(float u, float v, float margin)
+    {
+        for (int r = 0; r < Paths.Length; r++)
+            for (int i = 0; i < Paths[r].Length - 1; i++)
+            {
+                MapPoint a = Paths[r][i], b = Paths[r][i + 1];
+                float d;
+                if (Mathf.Abs(a.u - b.u) < 0.001f) d = Mathf.Abs(u - a.u);
+                else d = Mathf.Abs(v - a.v);
+                float low = Mathf.Min(a.u, b.u), high = Mathf.Max(a.u, b.u);
+                float lowV = Mathf.Min(a.v, b.v), highV = Mathf.Max(a.v, b.v);
+                if (Mathf.Abs(a.u - b.u) < 0.001f)
+                {
+                    if (v >= lowV && v <= highV && d < margin) return true;
+                }
+                else if (u >= low && u <= high && d < margin) return true;
+            }
+        return false;
+    }
+
+    private static float Distance(float u, float v, float x, float y) { return Vector2.Distance(new Vector2(u, v), new Vector2(x, y)); }
+
+    private static GameObject MakeEmpty(Transform parent, string name, MapPoint p)
+    {
+        GameObject go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = ToWorld(p);
+        return go;
     }
 
     private static GameObject Make(Transform parent, string name, PrimitiveType type, Vector3 position, Vector3 scale, Material mat, bool collider)
@@ -161,6 +327,7 @@ public static class BuildGraveyardEditor
         go.transform.localPosition = position;
         go.transform.localScale = scale;
         go.GetComponent<Renderer>().sharedMaterial = mat;
+        go.isStatic = true;
         if (!collider)
         {
             Collider c = go.GetComponent<Collider>();
