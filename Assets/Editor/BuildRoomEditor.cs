@@ -49,7 +49,13 @@ public static class BuildRoomEditor
         Texture2D metalTexture = GetTextureAsset("OldMetal", TextureKind.Metal);
         Texture2D fabricTexture = GetTextureAsset("WornFabric", TextureKind.Fabric);
         Material yellow = GetMaterial("Wall Yellow", new Color(0.88f, 0.77f, 0.45f), 0f, wallTexture);
-        Material darkFloor = GetMaterial("Dark Floor", new Color(0.32f, 0.24f, 0.16f), 0f, woodTexture);
+        Material[] floorPlanks =
+        {
+            GetMaterial("Dark Floor Plank A", new Color(0.34f, 0.20f, 0.10f), 0f, woodTexture),
+            GetMaterial("Dark Floor Plank B", new Color(0.27f, 0.15f, 0.075f), 0f, woodTexture),
+            GetMaterial("Dark Floor Plank C", new Color(0.39f, 0.24f, 0.12f), 0f, woodTexture),
+            GetMaterial("Dark Floor Plank D", new Color(0.31f, 0.18f, 0.09f), 0f, woodTexture)
+        };
         Material wood = GetMaterial("Old Wood", new Color(0.68f, 0.43f, 0.23f), 0f, woodTexture);
         Material woodTrim = GetMaterial("Wood Trim", new Color(0.34f, 0.18f, 0.09f), 0f, woodTexture);
         Material fabric = GetMaterial("Worn Fabric", new Color(0.55f, 0.50f, 0.39f), 0f, fabricTexture);
@@ -58,6 +64,9 @@ public static class BuildRoomEditor
         Material ceilingMat = GetMaterial("Ceiling", new Color(0.43f, 0.39f, 0.30f));
         Material darkScreen = GetMaterial("TV Screen Off", new Color(0.018f, 0.02f, 0.022f));
         Material paper = GetMaterial("Old Paper", new Color(0.70f, 0.65f, 0.50f), 0f, fabricTexture);
+        Material plaster = GetMaterial("Exposed Grey Plaster", new Color(0.40f, 0.41f, 0.40f));
+        Material blood = GetMaterial("Dried Blood", new Color(0.27f, 0.025f, 0.025f));
+        Material web = GetMaterial("Spider Web", new Color(0.72f, 0.69f, 0.60f));
 
         GameObject room = FindInLoadedScenes(RootName);
         Vector3 roomOrigin = room == null ? player.transform.position : room.transform.position;
@@ -74,8 +83,9 @@ public static class BuildRoomEditor
 
         room.transform.position = new Vector3(roomOrigin.x, 0f, roomOrigin.z);
         room.transform.rotation = Quaternion.identity;
-        BuildFloor(room.transform, darkFloor);
+        BuildFloor(room.transform, floorPlanks);
         BuildWalls(room.transform, yellow, woodTrim, bars);
+        BuildWallDetails(room.transform, plaster, blood, web);
         BuildCeiling(room.transform, ceilingMat, woodTrim);
         BuildDoor(room.transform, wood, woodTrim);
         BuildBed(room.transform, wood, woodTrim, fabric, metal);
@@ -95,7 +105,7 @@ public static class BuildRoomEditor
         Debug.Log("Room built around Player. Use Tools > Build Room again to rebuild it.");
     }
 
-    private static void BuildFloor(Transform parent, Material material)
+    private static void BuildFloor(Transform parent, Material[] materials)
     {
         GameObject floor = FindInLoadedScenes("Setup Floor");
         if (floor == null)
@@ -110,7 +120,23 @@ public static class BuildRoomEditor
         floor.transform.localPosition = new Vector3(0f, 0.005f, 0f);
         floor.transform.localRotation = Quaternion.identity;
         floor.transform.localScale = new Vector3(1.2f, 1f, 1f);
-        floor.GetComponent<Renderer>().sharedMaterial = material;
+        floor.GetComponent<Renderer>().sharedMaterial = materials[0];
+        floor.GetComponent<Renderer>().enabled = false;
+
+        // Long staggered boards leave narrow dark seams and visible wear between planks.
+        const float plankWidth = 0.88f;
+        const float gap = 0.035f;
+        float totalWidth = 13f * plankWidth + 12f * gap;
+        for (int row = 0; row < 13; row++)
+        {
+            float x = -totalWidth * 0.5f + plankWidth * 0.5f + row * (plankWidth + gap);
+            for (int section = 0; section < 4; section++)
+            {
+                float z = -HalfDepth + 1.23f + section * 2.5f;
+                MakeCube(parent, "Worn Floor Plank", new Vector3(x, 0.035f, z),
+                    new Vector3(plankWidth, 0.055f, 2.46f), materials[(row * 3 + section + 8) % materials.Length]);
+            }
+        }
     }
 
     private static void BuildWalls(Transform parent, Material wall, Material trim, Material bars)
@@ -132,6 +158,92 @@ public static class BuildRoomEditor
         AddWindowBars(parent, false, HalfDepth, 2.3f, 4.1f, bars);
         AddWindowBars(parent, false, -HalfDepth, 2.7f, 4.5f, bars);
 
+    }
+
+    private static void BuildWallDetails(Transform parent, Material plaster, Material blood, Material web)
+    {
+        // Only these two wall corners have exposed plaster.
+        AddJaggedWallPatch(parent, "Peeling Paint Back Left", false, HalfDepth - WallThickness * 0.5f,
+            -5.25f, 2.55f, 1.15f, 1.75f, plaster, 12, 0.72f);
+        AddJaggedWallPatch(parent, "Peeling Paint Front Right", false, -HalfDepth + WallThickness * 0.5f,
+            5.25f, 2.55f, 1.1f, 1.65f, plaster, 12, 1.31f);
+
+        // Three distinct splashes are placed as wall details instead of repeating in the wall texture.
+        AddJaggedWallPatch(parent, "Blood Splash One", true, -HalfWidth + WallThickness * 0.5f,
+            -3.35f, 2.55f, 0.65f, 0.56f, blood, 14, 2.1f);
+        AddJaggedWallPatch(parent, "Blood Splash Two", false, HalfDepth - WallThickness * 0.5f,
+            1.05f, 2.05f, 0.62f, 0.52f, blood, 14, 3.2f);
+        AddJaggedWallPatch(parent, "Blood Splash Three", true, HalfWidth - WallThickness * 0.5f,
+            3.35f, 1.75f, 0.58f, 0.48f, blood, 14, 4.4f);
+
+        // Fine web across the front-left corner just below the ceiling.
+        AddWebPlane(parent, web, true, -HalfWidth + 0.12f, -3.75f, 3.55f);
+        AddWebPlane(parent, web, false, -HalfDepth + 0.12f, -5.0f, 3.55f);
+    }
+
+    private static void AddJaggedWallPatch(Transform parent, string name, bool alongZ, float wallPosition,
+        float centerAlong, float centerY, float halfWidth, float halfHeight, Material material, int points, float seed)
+    {
+        GameObject patch = new GameObject(name);
+        Undo.RegisterCreatedObjectUndo(patch, "Create " + name);
+        patch.transform.SetParent(parent, false);
+        var vertices = new Vector3[points + 1];
+        vertices[0] = alongZ ? new Vector3(wallPosition, centerY, centerAlong) : new Vector3(centerAlong, centerY, wallPosition);
+        for (int i = 0; i < points; i++)
+        {
+            float angle = (Mathf.PI * 2f * i) / points;
+            float radius = 0.72f + 0.24f * Mathf.PerlinNoise(seed, i * 0.71f);
+            float horizontal = Mathf.Cos(angle) * halfWidth * radius;
+            float vertical = Mathf.Sin(angle) * halfHeight * radius;
+            vertices[i + 1] = alongZ
+                ? new Vector3(wallPosition, centerY + vertical, centerAlong + horizontal)
+                : new Vector3(centerAlong + horizontal, centerY + vertical, wallPosition);
+        }
+        var triangles = new int[points * 3];
+        for (int i = 0; i < points; i++)
+        {
+            triangles[i * 3] = 0;
+            bool reverse = alongZ ? wallPosition < 0f : wallPosition > 0f;
+            triangles[i * 3 + 1] = reverse ? (i + 1) % points + 1 : i + 1;
+            triangles[i * 3 + 2] = reverse ? i + 1 : (i + 1) % points + 1;
+        }
+        var mesh = new Mesh { name = name + " Mesh", vertices = vertices, triangles = triangles };
+        mesh.RecalculateNormals();
+        patch.AddComponent<MeshFilter>().sharedMesh = mesh;
+        patch.AddComponent<MeshRenderer>().sharedMaterial = material;
+    }
+
+    private static void AddWebPlane(Transform parent, Material material, bool alongZ, float wallPosition, float centerAlong, float y)
+    {
+        Vector3 anchor = alongZ ? new Vector3(wallPosition, y, centerAlong) : new Vector3(centerAlong, y, wallPosition);
+        float span = 1.35f;
+        float drop = 0.85f;
+        Vector3[] ends = new Vector3[4];
+        for (int i = 0; i < 4; i++)
+        {
+            float t = i / 3f;
+            ends[i] = alongZ
+                ? new Vector3(wallPosition, y - t * drop, centerAlong + Mathf.Lerp(-span, span, t))
+                : new Vector3(centerAlong + Mathf.Lerp(-span, span, t), y - t * drop, wallPosition);
+            AddThinLine(parent, "Spider Web Radial", anchor, ends[i], 0.012f, material);
+        }
+        for (int ring = 1; ring <= 3; ring++)
+        {
+            float t = ring / 4f;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 a = Vector3.Lerp(anchor, ends[i], t);
+                Vector3 b = Vector3.Lerp(anchor, ends[i + 1], t);
+                AddThinLine(parent, "Spider Web Strand", a, b, 0.009f, material);
+            }
+        }
+    }
+
+    private static void AddThinLine(Transform parent, string name, Vector3 start, Vector3 end, float thickness, Material material)
+    {
+        Vector3 delta = end - start;
+        GameObject line = MakeCube(parent, name, (start + end) * 0.5f, new Vector3(thickness, delta.magnitude, thickness), material);
+        line.transform.rotation = Quaternion.FromToRotation(Vector3.up, delta.normalized);
     }
 
     private static void BuildWall(Transform parent, string name, bool alongZ, float fixedPosition, float halfLength,
@@ -262,7 +374,11 @@ public static class BuildRoomEditor
         Undo.RegisterCreatedObjectUndo(tvAssembly, "Create Angled TV and Stand");
         tvAssembly.transform.SetParent(parent, false);
         tvAssembly.transform.localPosition = stand;
-        tvAssembly.transform.localRotation = Quaternion.Euler(0f, -45f, 0f);
+        Vector3 bedCenter = new Vector3(-4.45f, 0f, 3.25f);
+        Vector3 bedDirection = bedCenter - stand;
+        // The model's screen surface is on its local -X side, so aim that normal at the bed.
+        float screenYaw = Mathf.Atan2(bedDirection.z, -bedDirection.x) * Mathf.Rad2Deg;
+        tvAssembly.transform.localRotation = Quaternion.Euler(0f, screenYaw, 0f);
         MakeCube(tvAssembly.transform, "TV Stand Cabinet", new Vector3(0f, 0.48f, 0f), new Vector3(1.45f, 0.85f, 0.72f), wood);
         MakeCube(tvAssembly.transform, "TV Stand Top", new Vector3(0f, 0.94f, 0f), new Vector3(1.58f, 0.12f, 0.8f), trim);
         MakeCube(tvAssembly.transform, "TV Stand Door", new Vector3(0f, 0.48f, -0.37f), new Vector3(1.18f, 0.52f, 0.04f), trim);
@@ -417,62 +533,29 @@ public static class BuildRoomEditor
                 {
                     float broad = Mathf.PerlinNoise(x * 0.018f, y * 0.018f);
                     c = new Color(0.74f + grain + broad * 0.08f, 0.65f + grain + broad * 0.07f, 0.42f + grain * 0.65f);
-
-                    // Three broad, ragged areas of missing paint reveal grey plaster.
-                    float plaster = 0f;
-                    int[] patchX = { 46, 143, 211 };
-                    int[] patchY = { 73, 181, 105 };
-                    for (int i = 0; i < patchX.Length; i++)
+                    float grime = Mathf.Max(Mathf.Exp(-y / 37f), Mathf.Exp(-(255f - y) / 40f));
+                    c = Color.Lerp(c, new Color(0.43f, 0.39f, 0.30f), grime * 0.22f);
+                    float mottling = Mathf.PerlinNoise(x * 0.025f, y * 0.025f);
+                    c *= 1f - Mathf.Clamp01((mottling - 0.60f) * 0.20f);
+                    for (int i = 0; i < 4; i++)
                     {
-                        float dx = x - patchX[i];
-                        float dy = y - patchY[i];
-                        float distance = Mathf.Sqrt(dx * dx + dy * dy);
-                        float edgeNoise = (Mathf.PerlinNoise((x + i * 53) * 0.055f, (y - i * 31) * 0.055f) - 0.5f) * 18f;
-                        float radius = i == 1 ? 48f : 37f;
-                        plaster = Mathf.Max(plaster, Mathf.Clamp01((radius + edgeNoise - distance) / 5f + 0.5f));
-                    }
-                    c = Color.Lerp(c, new Color(0.39f, 0.40f, 0.39f), plaster);
-
-                    // Soft dirt gathers along the floor and ceiling edges.
-                    float edgeGrime = Mathf.Max(Mathf.Exp(-y / 25f), Mathf.Exp(-(255f - y) / 24f));
-                    c = Color.Lerp(c, new Color(0.25f, 0.23f, 0.19f), edgeGrime * 0.30f);
-                    float mottling = Mathf.PerlinNoise(x * 0.07f, y * 0.07f);
-                    c *= 1f - Mathf.Clamp01((mottling - 0.55f) * 0.38f);
-
-                    // A few fine cracks, kept sparse and short.
-                    for (int i = 0; i < 3; i++)
-                    {
-                        float cx = 58f + i * 79f;
-                        float cy = 35f + i * 61f;
-                        float crack = Mathf.Abs(x - cx - Mathf.Sin((y + i * 19) * 0.08f) * 2.2f);
-                        if (y > cy && y < cy + 34f && crack < 0.65f)
-                            c = Color.Lerp(c, new Color(0.28f, 0.27f, 0.25f), 0.68f);
-                    }
-
-                    // Two large irregular blood splashes with a few tapered drips.
-                    Vector2[] bloodCenters = { new Vector2(86f, 151f), new Vector2(194f, 61f) };
-                    for (int i = 0; i < bloodCenters.Length; i++)
-                    {
-                        float dx = x - bloodCenters[i].x;
-                        float dy = y - bloodCenters[i].y;
-                        float distance = Mathf.Sqrt(dx * dx + dy * dy);
-                        float jagged = (Mathf.PerlinNoise((x + i * 37) * 0.09f, (y - i * 23) * 0.09f) - 0.5f) * 20f;
-                        if (distance < 25f + jagged)
-                            c = Color.Lerp(c, new Color(0.29f, 0.025f, 0.025f), 0.92f);
-                        for (int drip = 0; drip < 3; drip++)
-                        {
-                            float dripX = bloodCenters[i].x - 13f + drip * 13f;
-                            float length = 23f + drip * 8f;
-                            float wobble = Mathf.Sin(y * 0.12f + drip) * 1.4f;
-                            if (y < bloodCenters[i].y && y > bloodCenters[i].y - length && Mathf.Abs(x - dripX - wobble) < 1.5f - (bloodCenters[i].y - y) / (length * 2f))
-                                c = Color.Lerp(c, new Color(0.27f, 0.018f, 0.02f), 0.92f);
-                        }
+                        float cx = 42f + i * 57f;
+                        float cy = 38f + i * 43f;
+                        float crack = Mathf.Abs(x - cx - Mathf.Sin((y + i * 13) * 0.07f) * 1.5f);
+                        if (y > cy && y < cy + 25f && crack < 0.55f)
+                            c = Color.Lerp(c, new Color(0.30f, 0.28f, 0.24f), 0.62f);
                     }
                 }
                 else if (kind == TextureKind.Wood)
                 {
-                    float grainLine = Mathf.PerlinNoise(x * 0.035f, y * 0.006f);
-                    c = new Color(0.30f + grainLine * 0.32f + grain, 0.17f + grainLine * 0.18f + grain, 0.09f + grainLine * 0.09f + grain * 0.5f);
+                    float grainLine = Mathf.PerlinNoise(x * 0.045f, y * 0.008f);
+                    float shade = Mathf.PerlinNoise(x * 0.018f, y * 0.025f);
+                    c = new Color(0.25f + grainLine * 0.28f + shade * 0.09f + grain,
+                        0.13f + grainLine * 0.16f + shade * 0.06f + grain,
+                        0.065f + grainLine * 0.09f + shade * 0.04f + grain * 0.5f);
+                    float scratchLine = Mathf.Abs(Mathf.Sin(y * 0.31f + Mathf.PerlinNoise(x * 0.03f, y * 0.01f) * 3f));
+                    if (scratchLine < 0.025f && Mathf.PerlinNoise(x * 0.07f, y * 0.015f) > 0.55f)
+                        c = Color.Lerp(c, new Color(0.52f, 0.38f, 0.24f), 0.38f);
                 }
                 else if (kind == TextureKind.Metal)
                 {
@@ -508,22 +591,6 @@ public static class BuildRoomEditor
             }
         }
         return texture;
-    }
-
-    private static float BlobField(float x, float y, int count, float radius)
-    {
-        float field = 0f;
-        for (int i = 0; i < count; i++)
-        {
-            float cx = (i * 73 + 29) % 256;
-            float cy = (i * 109 + 47) % 256;
-            float dx = Mathf.Min(Mathf.Abs(x - cx), 256f - Mathf.Abs(x - cx));
-            float dy = Mathf.Min(Mathf.Abs(y - cy), 256f - Mathf.Abs(y - cy));
-            float wobble = Mathf.PerlinNoise((x + i * 17) * 0.035f, (y - i * 23) * 0.035f) * 0.035f;
-            float d = Mathf.Sqrt(dx * dx + dy * dy);
-            field = Mathf.Max(field, Mathf.Clamp01((radius + wobble - d / 256f) * 8f + 0.5f));
-        }
-        return field;
     }
 
     private static void EnsureFolder(string path)
