@@ -13,7 +13,7 @@ public static class BuildRoomEditor
     private const float WallHeight = 4f;
     private const float WallThickness = 0.25f;
 
-    private enum TextureKind { Wall, Wood, Metal, Fabric, Plaster, WallBloodOne, WallBloodTwo, WallBloodThree }
+    private enum TextureKind { Wood, Metal, Fabric, FloorWood }
 
     private struct Opening
     {
@@ -44,21 +44,23 @@ public static class BuildRoomEditor
         EnsureFolder("Assets/GeneratedRoom");
         EnsureFolder(MaterialsPath);
         EnsureFolder(TexturesPath);
-        Texture2D wallTexture = GetTextureAsset("DirtyWall", TextureKind.Wall);
+        Material[] walls =
+        {
+            GetMaterial("Wall Left", Color.white, 0f, GetWallTextureAsset("WallLeft", 0)),
+            GetMaterial("Wall Right", Color.white, 0f, GetWallTextureAsset("WallRight", 1)),
+            GetMaterial("Wall Back", Color.white, 0f, GetWallTextureAsset("WallBack", 2)),
+            GetMaterial("Wall Front", Color.white, 0f, GetWallTextureAsset("WallFront", 3))
+        };
         Texture2D woodTexture = GetTextureAsset("WornWood", TextureKind.Wood);
         Texture2D metalTexture = GetTextureAsset("OldMetal", TextureKind.Metal);
         Texture2D fabricTexture = GetTextureAsset("WornFabric", TextureKind.Fabric);
-        Texture2D plasterTexture = GetTextureAsset("WeatheredPlaster", TextureKind.Plaster);
-        Texture2D bloodTextureOne = GetTextureAsset("WallBloodOne", TextureKind.WallBloodOne);
-        Texture2D bloodTextureTwo = GetTextureAsset("WallBloodTwo", TextureKind.WallBloodTwo);
-        Texture2D bloodTextureThree = GetTextureAsset("WallBloodThree", TextureKind.WallBloodThree);
-        Material yellow = GetMaterial("Wall Yellow", new Color(0.88f, 0.77f, 0.45f), 0f, wallTexture);
+        Texture2D floorWoodTexture = GetTextureAsset("WornFloorWood", TextureKind.FloorWood);
         Material[] floorPlanks =
         {
-            GetMaterial("Door Tone Floor A", new Color(0.68f, 0.43f, 0.23f), 0f, woodTexture),
-            GetMaterial("Door Tone Floor B", new Color(0.62f, 0.37f, 0.19f), 0f, woodTexture),
-            GetMaterial("Door Tone Floor C", new Color(0.72f, 0.46f, 0.25f), 0f, woodTexture),
-            GetMaterial("Door Tone Floor D", new Color(0.65f, 0.40f, 0.21f), 0f, woodTexture)
+            GetMaterial("Door Tone Floor A", new Color(0.68f, 0.43f, 0.23f), 0f, floorWoodTexture),
+            GetMaterial("Door Tone Floor B", new Color(0.62f, 0.37f, 0.19f), 0f, floorWoodTexture),
+            GetMaterial("Door Tone Floor C", new Color(0.72f, 0.46f, 0.25f), 0f, floorWoodTexture),
+            GetMaterial("Door Tone Floor D", new Color(0.65f, 0.40f, 0.21f), 0f, floorWoodTexture)
         };
         Material wood = GetMaterial("Old Wood", new Color(0.68f, 0.43f, 0.23f), 0f, woodTexture);
         Material woodTrim = GetMaterial("Wood Trim", new Color(0.34f, 0.18f, 0.09f), 0f, woodTexture);
@@ -68,14 +70,6 @@ public static class BuildRoomEditor
         Material ceilingMat = GetMaterial("Ceiling", new Color(0.43f, 0.39f, 0.30f));
         Material darkScreen = GetMaterial("TV Screen Off", new Color(0.018f, 0.02f, 0.022f));
         Material paper = GetMaterial("Old Paper", new Color(0.70f, 0.65f, 0.50f), 0f, fabricTexture);
-        Material plaster = GetMaterial("Exposed Grey Plaster", Color.white, 0f, plasterTexture);
-        Material web = GetMaterial("Spider Web", new Color(0.72f, 0.69f, 0.60f));
-        Material[] bloodWallMaterials =
-        {
-            GetMaterial("Wall With Blood One", Color.white, 0f, bloodTextureOne),
-            GetMaterial("Wall With Blood Two", Color.white, 0f, bloodTextureTwo),
-            GetMaterial("Wall With Blood Three", Color.white, 0f, bloodTextureThree)
-        };
 
         GameObject room = FindInLoadedScenes(RootName);
         Vector3 roomOrigin = room == null ? player.transform.position : room.transform.position;
@@ -89,12 +83,15 @@ public static class BuildRoomEditor
             for (int i = room.transform.childCount - 1; i >= 0; i--)
                 Undo.DestroyObjectImmediate(room.transform.GetChild(i).gameObject);
         }
+        DeleteLegacyWallAssets();
+        Material spiderWeb = GetMaterial("Spider Web", new Color(0.72f, 0.69f, 0.60f));
 
         room.transform.position = new Vector3(roomOrigin.x, 0f, roomOrigin.z);
         room.transform.rotation = Quaternion.identity;
-        BuildFloor(room.transform, floorPlanks);
-        BuildWalls(room.transform, yellow, woodTrim, bars, bloodWallMaterials);
-        BuildWallDetails(room.transform, plaster, web);
+        Material floorUndercoat = GetMaterial("Floor Gap Undercoat", new Color(0.26f, 0.12f, 0.055f), 0f, floorWoodTexture);
+        BuildFloor(room.transform, floorPlanks, floorUndercoat);
+        BuildWalls(room.transform, walls, woodTrim, bars);
+        BuildSpiderWeb(room.transform, spiderWeb);
         BuildCeiling(room.transform, ceilingMat, woodTrim);
         BuildDoor(room.transform, wood, woodTrim);
         BuildBed(room.transform, wood, woodTrim, fabric, metal);
@@ -114,7 +111,7 @@ public static class BuildRoomEditor
         Debug.Log("Room built around Player. Use Tools > Build Room again to rebuild it.");
     }
 
-    private static void BuildFloor(Transform parent, Material[] materials)
+    private static void BuildFloor(Transform parent, Material[] materials, Material undercoat)
     {
         GameObject floor = FindInLoadedScenes("Setup Floor");
         if (floor == null)
@@ -129,13 +126,13 @@ public static class BuildRoomEditor
         floor.transform.localPosition = new Vector3(0f, 0.06f, 0f);
         floor.transform.localRotation = Quaternion.identity;
         floor.transform.localScale = new Vector3(1.2f, 1f, 1f);
-        floor.GetComponent<Renderer>().sharedMaterial = materials[0];
-        floor.GetComponent<Renderer>().enabled = false;
+        floor.GetComponent<Renderer>().sharedMaterial = undercoat;
+        floor.GetComponent<Renderer>().enabled = true;
 
         // Short narrow boards are staggered row by row like a domestic wood floor.
         const float plankWidth = 0.12f;
-        const float widthGap = 0.007f;
-        const float lengthGap = 0.018f;
+        const float widthGap = 0.003f;
+        const float lengthGap = 0.008f;
         const int rowCount = 94;
         float totalWidth = rowCount * plankWidth + (rowCount - 1) * widthGap;
         System.Random random = new System.Random(8612);
@@ -175,21 +172,19 @@ public static class BuildRoomEditor
         if (plankCollider != null) UnityEngine.Object.DestroyImmediate(plankCollider);
     }
 
-    private static void BuildWalls(Transform parent, Material wall, Material trim, Material bars, Material[] bloodWallMaterials)
+    private static void BuildWalls(Transform parent, Material[] walls, Material trim, Material bars)
     {
         // Left and right walls, each with an open window.
         BuildWall(parent, "Left Wall", true, -HalfWidth, HalfDepth,
-            new List<Opening> { new Opening(-1.5f, 1.5f, 1.35f, 3.25f) }, wall, trim,
-            new Material[] { bloodWallMaterials[0], bloodWallMaterials[1] });
+            new List<Opening> { new Opening(-1.5f, 1.5f, 1.35f, 3.25f) }, walls[0], trim);
         BuildWall(parent, "Right Wall", true, HalfWidth, HalfDepth,
-            new List<Opening> { new Opening(-1.5f, 1.5f, 1.35f, 3.25f) }, wall, trim);
+            new List<Opening> { new Opening(-1.5f, 1.5f, 1.35f, 3.25f) }, walls[1], trim);
 
         // Back has a window. The front has both a window and the door opening.
         BuildWall(parent, "Back Wall", false, HalfDepth, HalfWidth,
-            new List<Opening> { new Opening(2.3f, 4.1f, 1.35f, 3.25f) }, wall, trim,
-            new Material[] { bloodWallMaterials[2], null });
+            new List<Opening> { new Opening(2.3f, 4.1f, 1.35f, 3.25f) }, walls[2], trim);
         BuildWall(parent, "Front Wall", false, -HalfDepth, HalfWidth,
-            new List<Opening> { new Opening(-0.8f, 0.8f, 0f, 2.65f), new Opening(2.7f, 4.5f, 1.35f, 3.25f) }, wall, trim);
+            new List<Opening> { new Opening(-0.8f, 0.8f, 0f, 2.65f), new Opening(2.7f, 4.5f, 1.35f, 3.25f) }, walls[3], trim);
 
         AddWindowBars(parent, true, -HalfWidth, -1.5f, 1.5f, bars);
         AddWindowBars(parent, true, HalfWidth, -1.5f, 1.5f, bars);
@@ -198,107 +193,20 @@ public static class BuildRoomEditor
 
     }
 
-    private static void BuildWallDetails(Transform parent, Material plaster, Material web)
-    {
-        // Only these two wall corners have exposed plaster.
-        AddJaggedWallPatch(parent, "Peeling Paint Back Left", false, HalfDepth - WallThickness * 0.5f,
-            -5.25f, 2.35f, 1.15f, 1.45f, plaster, 12, 0.72f);
-        AddJaggedWallPatch(parent, "Peeling Paint Front Right", false, -HalfDepth + WallThickness * 0.5f,
-            5.25f, 2.35f, 1.1f, 1.4f, plaster, 12, 1.31f);
-
-        // Fine web across the front-left corner just below the ceiling.
-        AddWebPlane(parent, web, true, -HalfWidth + 0.12f, -3.75f, 3.55f);
-        AddWebPlane(parent, web, false, -HalfDepth + 0.12f, -5.0f, 3.55f);
-    }
-
-    private static void AddJaggedWallPatch(Transform parent, string name, bool alongZ, float wallPosition,
-        float centerAlong, float centerY, float halfWidth, float halfHeight, Material material, int points, float seed)
-    {
-        GameObject patch = new GameObject(name);
-        Undo.RegisterCreatedObjectUndo(patch, "Create " + name);
-        patch.transform.SetParent(parent, false);
-        var vertices = new Vector3[points + 1];
-        var uv = new Vector2[points + 1];
-        vertices[0] = alongZ ? new Vector3(wallPosition, centerY, centerAlong) : new Vector3(centerAlong, centerY, wallPosition);
-        uv[0] = new Vector2(0.5f, 0.5f);
-        for (int i = 0; i < points; i++)
-        {
-            float angle = (Mathf.PI * 2f * i) / points;
-            float radius = 0.72f + 0.24f * Mathf.PerlinNoise(seed, i * 0.71f);
-            float horizontal = Mathf.Cos(angle) * halfWidth * radius;
-            float vertical = Mathf.Sin(angle) * halfHeight * radius;
-            vertices[i + 1] = alongZ
-                ? new Vector3(wallPosition, centerY + vertical, centerAlong + horizontal)
-                : new Vector3(centerAlong + horizontal, centerY + vertical, wallPosition);
-            uv[i + 1] = new Vector2(0.5f + Mathf.Cos(angle) * 0.5f, 0.5f + Mathf.Sin(angle) * 0.5f);
-        }
-        var triangles = new int[points * 3];
-        for (int i = 0; i < points; i++)
-        {
-            triangles[i * 3] = 0;
-            bool reverse = alongZ ? wallPosition < 0f : wallPosition > 0f;
-            triangles[i * 3 + 1] = reverse ? (i + 1) % points + 1 : i + 1;
-            triangles[i * 3 + 2] = reverse ? i + 1 : (i + 1) % points + 1;
-        }
-        var mesh = new Mesh { name = name + " Mesh", vertices = vertices, uv = uv, triangles = triangles };
-        mesh.RecalculateNormals();
-        patch.AddComponent<MeshFilter>().sharedMesh = mesh;
-        patch.AddComponent<MeshRenderer>().sharedMaterial = material;
-    }
-
-    private static void AddWebPlane(Transform parent, Material material, bool alongZ, float wallPosition, float centerAlong, float y)
-    {
-        Vector3 anchor = alongZ ? new Vector3(wallPosition, y, centerAlong) : new Vector3(centerAlong, y, wallPosition);
-        float span = 1.35f;
-        float drop = 0.85f;
-        Vector3[] ends = new Vector3[4];
-        for (int i = 0; i < 4; i++)
-        {
-            float t = i / 3f;
-            ends[i] = alongZ
-                ? new Vector3(wallPosition, y - t * drop, centerAlong + Mathf.Lerp(-span, span, t))
-                : new Vector3(centerAlong + Mathf.Lerp(-span, span, t), y - t * drop, wallPosition);
-            AddThinLine(parent, "Spider Web Radial", anchor, ends[i], 0.012f, material);
-        }
-        for (int ring = 1; ring <= 3; ring++)
-        {
-            float t = ring / 4f;
-            for (int i = 0; i < 3; i++)
-            {
-                Vector3 a = Vector3.Lerp(anchor, ends[i], t);
-                Vector3 b = Vector3.Lerp(anchor, ends[i + 1], t);
-                AddThinLine(parent, "Spider Web Strand", a, b, 0.009f, material);
-            }
-        }
-    }
-
-    private static void AddThinLine(Transform parent, string name, Vector3 start, Vector3 end, float thickness, Material material)
-    {
-        Vector3 delta = end - start;
-        GameObject line = MakeCube(parent, name, (start + end) * 0.5f, new Vector3(thickness, delta.magnitude, thickness), material);
-        line.transform.rotation = Quaternion.FromToRotation(Vector3.up, delta.normalized);
-    }
-
     private static void BuildWall(Transform parent, string name, bool alongZ, float fixedPosition, float halfLength,
-        List<Opening> openings, Material wall, Material trim, Material[] bloodSegments = null)
+        List<Opening> openings, Material wall, Material trim)
     {
         openings.Sort((a, b) => a.start.CompareTo(b.start));
         float cursor = -halfLength;
-        int segmentIndex = 0;
         for (int i = 0; i < openings.Count; i++)
         {
             Opening opening = openings[i];
-            Material segmentMaterial = bloodSegments != null && segmentIndex < bloodSegments.Length && bloodSegments[segmentIndex] != null
-                ? bloodSegments[segmentIndex] : wall;
-            AddWallBlock(parent, name, alongZ, fixedPosition, cursor, opening.start, 0f, WallHeight, segmentMaterial);
-            segmentIndex++;
-            AddWallBlock(parent, name + " Sill", alongZ, fixedPosition, opening.start, opening.end, 0f, opening.bottom, wall);
-            AddWallBlock(parent, name + " Header", alongZ, fixedPosition, opening.start, opening.end, opening.top, WallHeight, wall);
+            AddWallBlock(parent, name, alongZ, fixedPosition, cursor, opening.start, 0f, WallHeight, wall, halfLength);
+            AddWallBlock(parent, name + " Sill", alongZ, fixedPosition, opening.start, opening.end, 0f, opening.bottom, wall, halfLength);
+            AddWallBlock(parent, name + " Header", alongZ, fixedPosition, opening.start, opening.end, opening.top, WallHeight, wall, halfLength);
             cursor = opening.end;
         }
-        Material finalMaterial = bloodSegments != null && segmentIndex < bloodSegments.Length && bloodSegments[segmentIndex] != null
-            ? bloodSegments[segmentIndex] : wall;
-        AddWallBlock(parent, name, alongZ, fixedPosition, cursor, halfLength, 0f, WallHeight, finalMaterial);
+        AddWallBlock(parent, name, alongZ, fixedPosition, cursor, halfLength, 0f, WallHeight, wall, halfLength);
 
         // Dark red trim runs along the lower and upper inside edges.
         AddTrim(parent, name + " Lower Trim", alongZ, fixedPosition, -halfLength, halfLength, 0.18f, 0.16f, trim);
@@ -306,7 +214,7 @@ public static class BuildRoomEditor
     }
 
     private static void AddWallBlock(Transform parent, string name, bool alongZ, float fixedPosition,
-        float start, float end, float bottom, float top, Material material)
+        float start, float end, float bottom, float top, Material material, float halfLength)
     {
         if (end <= start || top <= bottom)
             return;
@@ -316,7 +224,58 @@ public static class BuildRoomEditor
         Vector3 size = alongZ
             ? new Vector3(WallThickness, top - bottom, end - start)
             : new Vector3(end - start, top - bottom, WallThickness);
-        MakeCube(parent, name, center, size, material);
+
+        GameObject wallBlock = new GameObject(name);
+        Undo.RegisterCreatedObjectUndo(wallBlock, "Create " + name);
+        wallBlock.transform.SetParent(parent, false);
+        wallBlock.transform.localPosition = center;
+        Vector3 half = size * 0.5f;
+        Vector3 p000 = new Vector3(-half.x, -half.y, -half.z);
+        Vector3 p001 = new Vector3(-half.x, -half.y, half.z);
+        Vector3 p010 = new Vector3(-half.x, half.y, -half.z);
+        Vector3 p011 = new Vector3(-half.x, half.y, half.z);
+        Vector3 p100 = new Vector3(half.x, -half.y, -half.z);
+        Vector3 p101 = new Vector3(half.x, -half.y, half.z);
+        Vector3 p110 = new Vector3(half.x, half.y, -half.z);
+        Vector3 p111 = new Vector3(half.x, half.y, half.z);
+        var vertices = new List<Vector3>(24);
+        var uvs = new List<Vector2>(24);
+        var triangles = new List<int>(36);
+        AddWallFace(vertices, uvs, triangles, center, p000, p001, p011, p010, alongZ, halfLength);
+        AddWallFace(vertices, uvs, triangles, center, p100, p110, p111, p101, alongZ, halfLength);
+        AddWallFace(vertices, uvs, triangles, center, p000, p100, p101, p001, alongZ, halfLength);
+        AddWallFace(vertices, uvs, triangles, center, p010, p011, p111, p110, alongZ, halfLength);
+        AddWallFace(vertices, uvs, triangles, center, p001, p101, p111, p011, alongZ, halfLength);
+        AddWallFace(vertices, uvs, triangles, center, p000, p010, p110, p100, alongZ, halfLength);
+        Mesh mesh = new Mesh { name = name + " Mesh" };
+        mesh.SetVertices(vertices);
+        mesh.SetUVs(0, uvs);
+        mesh.SetTriangles(triangles, 0);
+        mesh.RecalculateNormals();
+        wallBlock.AddComponent<MeshFilter>().sharedMesh = mesh;
+        wallBlock.AddComponent<MeshRenderer>().sharedMaterial = material;
+        wallBlock.AddComponent<BoxCollider>().size = size;
+    }
+
+    private static void AddWallFace(List<Vector3> vertices, List<Vector2> uvs, List<int> triangles,
+        Vector3 center, Vector3 a, Vector3 b, Vector3 c, Vector3 d, bool alongZ, float halfLength)
+    {
+        int first = vertices.Count;
+        Vector3[] face = { a, b, c, d };
+        for (int i = 0; i < face.Length; i++)
+        {
+            Vector3 point = center + face[i];
+            vertices.Add(face[i]);
+            float horizontal = alongZ ? point.z : point.x;
+            float horizontalHalf = alongZ ? halfLength : HalfWidth;
+            uvs.Add(new Vector2((horizontal + horizontalHalf) / (horizontalHalf * 2f), point.y / WallHeight));
+        }
+        triangles.Add(first);
+        triangles.Add(first + 1);
+        triangles.Add(first + 2);
+        triangles.Add(first);
+        triangles.Add(first + 2);
+        triangles.Add(first + 3);
     }
 
     private static void AddTrim(Transform parent, string name, bool alongZ, float fixedPosition,
@@ -346,6 +305,51 @@ public static class BuildRoomEditor
             : new Vector3((start + end) * 0.5f, 2.3f, surface);
         Vector3 crossSize = alongZ ? new Vector3(0.09f, 0.08f, end - start) : new Vector3(end - start, 0.08f, 0.09f);
         MakeCube(parent, "Window Crossbar", crossCenter, crossSize, material);
+    }
+
+    private static void BuildSpiderWeb(Transform parent, Material material)
+    {
+        // A fine web spans the front-left corner ahead of the bed, just below the ceiling.
+        Vector3 corner = new Vector3(-HalfWidth + 0.14f, 3.68f, -HalfDepth + 0.14f);
+        Vector3[] leftEndpoints =
+        {
+            corner + new Vector3(0f, 0f, 1.65f),
+            corner + new Vector3(0f, -0.92f, 0.10f),
+            corner + new Vector3(0f, -0.74f, 1.48f),
+            corner + new Vector3(0f, -0.30f, 0.80f)
+        };
+        Vector3[] frontEndpoints =
+        {
+            corner + new Vector3(1.65f, 0f, 0f),
+            corner + new Vector3(0.10f, -0.92f, 0f),
+            corner + new Vector3(1.48f, -0.74f, 0f),
+            corner + new Vector3(0.80f, -0.30f, 0f)
+        };
+        for (int i = 0; i < leftEndpoints.Length; i++)
+            AddWebLine(parent, "Spider Web Strand", corner, leftEndpoints[i], 0.012f, material);
+        for (int i = 0; i < frontEndpoints.Length; i++)
+            AddWebLine(parent, "Spider Web Strand", corner, frontEndpoints[i], 0.012f, material);
+        for (int ring = 1; ring <= 3; ring++)
+        {
+            float t = ring / 4f;
+            for (int i = 0; i < 3; i++)
+            {
+                AddWebLine(parent, "Spider Web Cross Strand", Vector3.Lerp(corner, leftEndpoints[i], t),
+                    Vector3.Lerp(corner, leftEndpoints[i + 1], t), 0.009f, material);
+                AddWebLine(parent, "Spider Web Cross Strand", Vector3.Lerp(corner, frontEndpoints[i], t),
+                    Vector3.Lerp(corner, frontEndpoints[i + 1], t), 0.009f, material);
+            }
+        }
+    }
+
+    private static void AddWebLine(Transform parent, string name, Vector3 start, Vector3 end, float thickness, Material material)
+    {
+        Vector3 delta = end - start;
+        GameObject strand = MakeCube(parent, name, (start + end) * 0.5f,
+            new Vector3(thickness, delta.magnitude, thickness), material);
+        strand.transform.rotation = Quaternion.FromToRotation(Vector3.up, delta.normalized);
+        Collider strandCollider = strand.GetComponent<Collider>();
+        if (strandCollider != null) UnityEngine.Object.DestroyImmediate(strandCollider);
     }
 
     private static void BuildCeiling(Transform parent, Material ceiling, Material trim)
@@ -555,6 +559,136 @@ public static class BuildRoomEditor
         return material;
     }
 
+    private static Texture2D GetWallTextureAsset(string name, int wallIndex)
+    {
+        const int width = 1024;
+        const int height = 512;
+        float wallWidth = (wallIndex < 2) ? HalfDepth * 2f : HalfWidth * 2f;
+        string path = TexturesPath + "/" + name + ".png";
+
+        Vector3[][] patches =
+        {
+            new[] { new Vector3(-4.05f, 2.50f, 0.52f), new Vector3(4.10f, 1.35f, 0.43f) },
+            new[] { new Vector3(-4.10f, 1.65f, 0.44f) },
+            new[] { new Vector3(-5.10f, 2.30f, 0.52f), new Vector3(5.05f, 1.35f, 0.45f) },
+            new[] { new Vector3(-5.00f, 2.95f, 0.42f) }
+        };
+        Vector3[][] splashes =
+        {
+            new[] { new Vector3(-4.45f, 0.72f, 0.15f), new Vector3(-3.20f, 3.55f, 0.17f), new Vector3(-0.15f, 0.62f, 0.14f), new Vector3(2.45f, 3.55f, 0.16f), new Vector3(4.18f, 3.62f, 0.14f) },
+            new[] { new Vector3(-4.45f, 3.52f, 0.16f), new Vector3(-2.85f, 0.66f, 0.14f), new Vector3(-0.10f, 0.62f, 0.15f), new Vector3(2.55f, 3.52f, 0.17f), new Vector3(4.35f, 0.70f, 0.13f) },
+            new[] { new Vector3(-5.30f, 0.72f, 0.16f), new Vector3(-3.55f, 3.52f, 0.15f), new Vector3(-1.55f, 0.78f, 0.14f), new Vector3(1.15f, 3.55f, 0.16f), new Vector3(5.15f, 3.55f, 0.17f) },
+            new[] { new Vector3(-5.30f, 0.78f, 0.14f), new Vector3(-3.50f, 3.55f, 0.17f), new Vector3(-1.55f, 0.78f, 0.15f), new Vector3(1.65f, 3.55f, 0.15f), new Vector3(5.35f, 0.70f, 0.17f) }
+        };
+
+        var pixels = new Color[width * height];
+        Color baseYellow = new Color(125f / 255f, 105f / 255f, 40f / 255f);
+        Color greyOlive = new Color(85f / 255f, 85f / 255f, 60f / 255f);
+        Color maroon = new Color(70f / 255f, 20f / 255f, 25f / 255f);
+        Vector2[] cloudOffsets =
+        {
+            new Vector2(-0.25f, 0.04f), new Vector2(-0.12f, 0.16f), new Vector2(0.05f, 0.17f),
+            new Vector2(0.22f, 0.07f), new Vector2(0.18f, -0.12f), new Vector2(-0.03f, -0.16f), new Vector2(-0.22f, -0.10f)
+        };
+        Vector2[] dropletOffsets =
+        {
+            new Vector2(-0.23f, 0.12f), new Vector2(0.24f, 0.09f), new Vector2(-0.17f, -0.20f), new Vector2(0.20f, -0.18f)
+        };
+
+        for (int y = 0; y < height; y++)
+        {
+            float worldY = (float)y / (height - 1) * WallHeight;
+            for (int x = 0; x < width; x++)
+            {
+                float horizontal = (float)x / (width - 1) * wallWidth - wallWidth * 0.5f;
+                float broadGrime = Mathf.PerlinNoise(x * 0.0045f + wallIndex * 11.7f, y * 0.006f + 3.4f);
+                float fineGrime = Mathf.PerlinNoise(x * 0.018f + 6.3f, y * 0.021f + wallIndex * 2.7f);
+                float warmth = 0.985f - Mathf.Clamp01((broadGrime - 0.48f) * 0.12f) + (fineGrime - 0.5f) * 0.018f;
+                Color color = baseYellow * warmth;
+
+                for (int mark = 0; mark < patches[wallIndex].Length; mark++)
+                {
+                    Vector3 patch = patches[wallIndex][mark];
+                    float cloud = 0f;
+                    for (int circle = 0; circle < cloudOffsets.Length; circle++)
+                    {
+                        Vector2 center = new Vector2(patch.x, patch.y) + cloudOffsets[circle] * patch.z;
+                        float radius = patch.z * (circle == 2 || circle == 5 ? 0.61f : 0.53f);
+                        float dx = horizontal - center.x;
+                        float dy = worldY - center.y;
+                        float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                        float edgeNoise = (Mathf.PerlinNoise((horizontal + circle * 0.41f) * 21f, (worldY - mark * 1.9f) * 19f) - 0.5f) * 0.075f;
+                        float coverage = Mathf.SmoothStep(0f, 1f, (radius + edgeNoise + 0.025f - distance) / 0.045f);
+                        cloud = Mathf.Max(cloud, coverage);
+                    }
+                    if (cloud > 0f)
+                    {
+                        float mottling = Mathf.PerlinNoise(horizontal * 5.5f + mark * 9f, worldY * 6.5f + wallIndex * 4f);
+                        Color patchColor = greyOlive * (0.91f + mottling * 0.17f);
+                        color = Color.Lerp(color, patchColor, cloud * 0.94f);
+                    }
+                }
+
+                for (int mark = 0; mark < splashes[wallIndex].Length; mark++)
+                {
+                    Vector3 splash = splashes[wallIndex][mark];
+                    float splashRadius = splash.z * 2.5f;
+                    float dx = horizontal - splash.x;
+                    float dy = worldY - splash.y;
+                    float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                    float angle = Mathf.Atan2(dy, dx);
+                    float spikes = Mathf.Max(0f, Mathf.Sin(angle * (5f + mark % 3) + wallIndex * 1.37f + mark)) * 0.065f;
+                    float irregular = (Mathf.PerlinNoise((horizontal + mark * 0.7f) * 29f, (worldY + wallIndex) * 23f) - 0.5f) * 0.045f;
+                    float radius = splashRadius + spikes + irregular;
+                    float centerCoverage = Mathf.SmoothStep(0f, 1f, (radius + 0.012f - distance) / 0.018f);
+                    color = Color.Lerp(color, maroon, centerCoverage * 0.97f);
+
+                    int dripCount = 1 + ((mark + wallIndex) % 2);
+                    for (int drip = 0; drip < dripCount; drip++)
+                    {
+                        float dripX = splash.x + (drip == 0 ? -0.035f : 0.045f) + Mathf.Sin(worldY * 36f + mark) * 0.008f;
+                        float startY = splash.y - splashRadius * 0.9f;
+                        float length = 0.25f + ((mark + drip) % 3) * 0.035f;
+                        float progress = (startY - worldY) / length;
+                        float dripWidth = Mathf.Lerp(0.024f, 0.009f, Mathf.Clamp01(progress));
+                        if (progress > 0f && progress < 1f && Mathf.Abs(horizontal - dripX) < dripWidth)
+                            color = Color.Lerp(color, maroon, 0.94f);
+                    }
+                    for (int drop = 0; drop < dropletOffsets.Length; drop++)
+                    {
+                        Vector2 center = new Vector2(splash.x, splash.y) + dropletOffsets[drop] * splashRadius * 5f;
+                        float dropRadius = splashRadius * (0.10f + (drop % 2) * 0.035f);
+                        float dropDistance = Vector2.Distance(new Vector2(horizontal, worldY), center);
+                        float dropCoverage = Mathf.SmoothStep(0f, 1f, (dropRadius + 0.004f - dropDistance) / 0.012f);
+                        color = Color.Lerp(color, maroon, dropCoverage * 0.9f);
+                    }
+                }
+                pixels[y * width + x] = color;
+            }
+        }
+
+        Texture2D generated = new Texture2D(width, height, TextureFormat.RGB24, true);
+        generated.name = name;
+        generated.SetPixels(pixels);
+        generated.Apply(true, false);
+        byte[] png = generated.EncodeToPNG();
+        UnityEngine.Object.DestroyImmediate(generated);
+        System.IO.File.WriteAllBytes(path, png);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        TextureImporter importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer != null)
+        {
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.mipmapEnabled = true;
+            importer.filterMode = FilterMode.Trilinear;
+            importer.anisoLevel = 4;
+            importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            importer.SaveAndReimport();
+        }
+        return texture;
+    }
+
     private static Texture2D GetTextureAsset(string name, TextureKind kind)
     {
         const int size = 256;
@@ -568,69 +702,7 @@ public static class BuildRoomEditor
             {
                 float grain = (float)random.NextDouble() * 0.10f - 0.05f;
                 Color c;
-                bool wallTextureKind = kind == TextureKind.Wall || kind == TextureKind.Plaster ||
-                    kind == TextureKind.WallBloodOne || kind == TextureKind.WallBloodTwo || kind == TextureKind.WallBloodThree;
-                if (wallTextureKind)
-                {
-                    if (kind == TextureKind.Plaster)
-                    {
-                        float cloud = Mathf.PerlinNoise(x * 0.025f, y * 0.025f);
-                        float fineCloud = Mathf.PerlinNoise(x * 0.085f + 7.1f, y * 0.085f - 2.8f);
-                        float water = Mathf.PerlinNoise(x * 0.018f + 13.4f, y * 0.06f + 5.2f);
-                        float value = 0.37f + cloud * 0.18f + fineCloud * 0.075f + grain * 0.45f;
-                        c = new Color(value * 0.83f, value * 0.96f, value * 1.10f);
-                        if (water > 0.63f && y < 190f)
-                            c = Color.Lerp(c, new Color(0.26f, 0.31f, 0.35f), (water - 0.63f) * 0.40f);
-                        for (int pit = 0; pit < 22; pit++)
-                        {
-                            float px = (pit * 83 + 17) % size;
-                            float py = (pit * 47 + 29) % size;
-                            float radius = 1.2f + (pit % 3) * 0.7f;
-                            float dx = Mathf.Abs(x - px);
-                            float dy = Mathf.Abs(y - py);
-                            if (dx * dx + dy * dy < radius * radius)
-                                c = Color.Lerp(c, (pit % 2 == 0) ? new Color(0.20f, 0.25f, 0.29f) : new Color(0.66f, 0.70f, 0.71f), 0.48f);
-                        }
-                    }
-                    else
-                    {
-                        float broad = Mathf.PerlinNoise(x * 0.018f, y * 0.018f);
-                        c = new Color(0.74f + grain + broad * 0.08f, 0.65f + grain + broad * 0.07f, 0.42f + grain * 0.65f);
-                        float grime = Mathf.Max(Mathf.Exp(-y / 37f), Mathf.Exp(-(255f - y) / 40f));
-                        c = Color.Lerp(c, new Color(0.43f, 0.39f, 0.30f), grime * 0.22f);
-                        float mottling = Mathf.PerlinNoise(x * 0.025f, y * 0.025f);
-                        c *= 1f - Mathf.Clamp01((mottling - 0.60f) * 0.20f);
-                        for (int i = 0; i < 4; i++)
-                        {
-                            float cx = 42f + i * 57f;
-                            float cy = 38f + i * 43f;
-                            float crack = Mathf.Abs(x - cx - Mathf.Sin((y + i * 13) * 0.07f) * 1.5f);
-                            if (y > cy && y < cy + 25f && crack < 0.55f)
-                                c = Color.Lerp(c, new Color(0.30f, 0.28f, 0.24f), 0.62f);
-                        }
-
-                        if (kind == TextureKind.WallBloodOne || kind == TextureKind.WallBloodTwo || kind == TextureKind.WallBloodThree)
-                        {
-                            int variant = (int)kind - (int)TextureKind.WallBloodOne;
-                            float centerX = variant == 0 ? 82f : (variant == 1 ? 177f : 126f);
-                            float centerY = variant == 0 ? 191f : (variant == 1 ? 163f : 211f);
-                            float dx = x - centerX;
-                            float dy = y - centerY;
-                            float edge = (Mathf.PerlinNoise((x + variant * 31) * 0.075f, (y - variant * 19) * 0.075f) - 0.5f) * 18f;
-                            if (Mathf.Sqrt(dx * dx + dy * dy) < 22f + edge)
-                                c = Color.Lerp(c, new Color(0.29f, 0.018f, 0.021f), 0.93f);
-                            for (int drip = 0; drip < 4; drip++)
-                            {
-                                float dripX = centerX - 16f + drip * 11f + Mathf.Sin(y * 0.08f + drip) * 1.6f;
-                                float length = 78f - (drip % 2) * 13f;
-                                float width = Mathf.Lerp(3.2f, 1.0f, (centerY - y) / length);
-                                if (y < centerY && y > centerY - length && Mathf.Abs(x - dripX) < width)
-                                    c = Color.Lerp(c, new Color(0.27f, 0.015f, 0.018f), 0.94f);
-                            }
-                        }
-                    }
-                }
-                else if (kind == TextureKind.Wood)
+                if (kind == TextureKind.Wood)
                 {
                     float grainLine = Mathf.PerlinNoise(x * 0.045f, y * 0.008f);
                     float shade = Mathf.PerlinNoise(x * 0.018f, y * 0.025f);
@@ -640,6 +712,17 @@ public static class BuildRoomEditor
                     float scratchLine = Mathf.Abs(Mathf.Sin(y * 0.31f + Mathf.PerlinNoise(x * 0.03f, y * 0.01f) * 3f));
                     if (scratchLine < 0.025f && Mathf.PerlinNoise(x * 0.07f, y * 0.015f) > 0.55f)
                         c = Color.Lerp(c, new Color(0.52f, 0.38f, 0.24f), 0.38f);
+                }
+                else if (kind == TextureKind.FloorWood)
+                {
+                    float grainLine = Mathf.PerlinNoise(x * 0.035f, y * 0.006f);
+                    float shade = Mathf.PerlinNoise(x * 0.018f, y * 0.018f);
+                    float fineGrain = Mathf.PerlinNoise(x * 0.13f, y * 0.012f);
+                    c = new Color(0.27f + grainLine * 0.23f + shade * 0.05f,
+                        0.14f + grainLine * 0.14f + shade * 0.035f,
+                        0.07f + grainLine * 0.075f + shade * 0.02f);
+                    if (fineGrain > 0.78f)
+                        c = Color.Lerp(c, new Color(0.48f, 0.31f, 0.17f), (fineGrain - 0.78f) * 0.7f);
                 }
                 else if (kind == TextureKind.Metal)
                 {
@@ -670,7 +753,12 @@ public static class BuildRoomEditor
             if (importer != null)
             {
                 importer.wrapMode = TextureWrapMode.Repeat;
-                importer.textureCompression = TextureImporterCompression.Compressed;
+                importer.mipmapEnabled = true;
+                importer.filterMode = FilterMode.Trilinear;
+                importer.anisoLevel = kind == TextureKind.FloorWood ? 8 : 1;
+                importer.textureCompression = kind == TextureKind.FloorWood
+                    ? TextureImporterCompression.CompressedHQ
+                    : TextureImporterCompression.Compressed;
                 importer.SaveAndReimport();
             }
         }
@@ -686,6 +774,16 @@ public static class BuildRoomEditor
         if (!AssetDatabase.IsValidFolder(parent))
             EnsureFolder(parent);
         AssetDatabase.CreateFolder(parent, folder);
+    }
+
+    private static void DeleteLegacyWallAssets()
+    {
+        string[] oldTextures = { "DirtyWall", "WallBloodOne", "WallBloodTwo", "WallBloodThree", "WeatheredPlaster" };
+        string[] oldMaterials = { "WallYellow", "WallWithBloodOne", "WallWithBloodTwo", "WallWithBloodThree", "ExposedGreyPlaster", "DriedBlood", "SpiderWeb" };
+        for (int i = 0; i < oldTextures.Length; i++)
+            AssetDatabase.DeleteAsset(TexturesPath + "/" + oldTextures[i] + ".png");
+        for (int i = 0; i < oldMaterials.Length; i++)
+            AssetDatabase.DeleteAsset(MaterialsPath + "/" + oldMaterials[i] + ".mat");
     }
 
     private static GameObject FindInLoadedScenes(string objectName)
