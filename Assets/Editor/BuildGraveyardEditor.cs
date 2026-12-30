@@ -66,6 +66,7 @@ public static class BuildGraveyardEditor
                 Undo.SetTransformParent(decorations.transform, null, "Preserve My Decorations");
                 EditorSceneManager.MarkSceneDirty(decorations.scene);
             }
+            PreserveUserFenceObjects(previous.transform);
             Undo.DestroyObjectImmediate(previous);
         }
         GameObject root = new GameObject(RootName);
@@ -83,7 +84,7 @@ public static class BuildGraveyardEditor
 
         BuildGround(yard, earth, grass);
         BuildPaths(yard, path);
-        BuildFence(yard, iron);
+        BuildOuterBoundaryColliders(yard);
         BuildTower(yard, towerMat, clock, dark);
         List<BoxCollider> exitGateColliders = BuildExitGate(yard, iron);
         BuildCombinedPathBorders(yard, iron, exitGateColliders);
@@ -560,32 +561,25 @@ public static class BuildGraveyardEditor
         if (gaps == 0) Debug.Log("Path border check passed: no gaps outside the room doorway.");
     }
 
-    private static void BuildFence(Transform parent, Material iron)
+    private static void BuildOuterBoundaryColliders(Transform parent)
     {
-        // Perimeter is u=-52..8 and v=-11..43.4, with a four metre gate opening.
-        FenceRun(parent, "West Boundary", new MapPoint(-52, 16.2f), 54.4f, false, iron);
-        FenceRun(parent, "East Boundary", new MapPoint(8, 16.2f), 54.4f, false, iron);
-        FenceRun(parent, "South Boundary", new MapPoint(-22, -11), 60f, true, iron);
-        FenceRun(parent, "North Boundary West", new MapPoint(-41.35f, 43.4f), 21.3f, true, iron);
-        FenceRun(parent, "North Boundary East", new MapPoint(-9.35f, 43.4f), 34.7f, true, iron);
+        // Preserve the old perimeter and four metre exit opening as invisible safety walls.
+        AddBoundaryCollider(parent, "West", new MapPoint(-52, 16.2f), 54.4f, false);
+        AddBoundaryCollider(parent, "East", new MapPoint(8, 16.2f), 54.4f, false);
+        AddBoundaryCollider(parent, "South", new MapPoint(-22, -11), 60f, true);
+        AddBoundaryCollider(parent, "North West", new MapPoint(-41.35f, 43.4f), 21.3f, true);
+        AddBoundaryCollider(parent, "North East", new MapPoint(-9.35f, 43.4f), 34.7f, true);
     }
 
-    private static void FenceRun(Transform parent, string name, MapPoint center, float length, bool alongU, Material mat)
+    private static void AddBoundaryCollider(Transform parent, string name, MapPoint center, float length, bool alongU)
     {
-        Vector3 c = ToWorld(center);
-        Vector3 railSize = alongU ? new Vector3(length, 0.14f, 0.14f) : new Vector3(0.14f, 0.14f, length);
-        Make(parent, name + " Lower Rail", PrimitiveType.Cube, c + Vector3.up * 0.45f, railSize, mat, true);
-        Make(parent, name + " Middle Rail Low", PrimitiveType.Cube, c + Vector3.up * 0.82f, railSize, mat, true);
-        Make(parent, name + " Middle Rail", PrimitiveType.Cube, c + Vector3.up * 1.18f, railSize, mat, true);
-        Make(parent, name + " Middle Rail High", PrimitiveType.Cube, c + Vector3.up * 1.54f, railSize, mat, true);
-        Make(parent, name + " Upper Rail", PrimitiveType.Cube, c + Vector3.up * 1.9f, railSize, mat, true);
-        int count = Mathf.CeilToInt(length / 1.15f);
-        for (int i = 0; i <= count; i++)
-        {
-            float offset = -length * 0.5f + length * i / count;
-            Vector3 p = c + (alongU ? Vector3.left : Vector3.back) * offset + Vector3.up * 1.1f;
-            Make(parent, name + " Picket", PrimitiveType.Cube, p, new Vector3(0.09f, 2.2f, 0.09f), mat, true);
-        }
+        GameObject boundary = new GameObject("Invisible Outer Boundary " + name);
+        Undo.RegisterCreatedObjectUndo(boundary, "Create Invisible Outer Boundary");
+        boundary.transform.SetParent(parent, false);
+        boundary.transform.localPosition = ToWorld(center) + Vector3.up * 1.5f;
+        boundary.isStatic = true;
+        BoxCollider collider = boundary.AddComponent<BoxCollider>();
+        collider.size = alongU ? new Vector3(length, 3f, 0.25f) : new Vector3(0.25f, 3f, length);
     }
 
     private static List<BoxCollider> BuildExitGate(Transform parent, Material iron)
@@ -636,6 +630,32 @@ public static class BuildGraveyardEditor
             }
         }
         return null;
+    }
+
+    private static void PreserveUserFenceObjects(Transform oldRoot)
+    {
+        List<Transform> fences = new List<Transform>();
+        CollectNamedFences(oldRoot, fences);
+        for (int i = 0; i < fences.Count; i++)
+        {
+            Transform fence = fences[i];
+            if (fence == null || fence == oldRoot || fence.IsChildOf(oldRoot) == false) continue;
+            Undo.SetTransformParent(fence, null, "Preserve User Fence");
+            EditorSceneManager.MarkSceneDirty(fence.gameObject.scene);
+        }
+    }
+
+    private static void CollectNamedFences(Transform current, List<Transform> fences)
+    {
+        for (int i = 0; i < current.childCount; i++)
+        {
+            Transform child = current.GetChild(i);
+            // Generated legacy perimeter pieces are named Boundary; user fences are retained across rebuilds.
+            if (child.name.IndexOf("fence", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                fences.Add(child);
+            else
+                CollectNamedFences(child, fences);
+        }
     }
 
     private static GameObject FindInHierarchy(Transform current, string objectName)
