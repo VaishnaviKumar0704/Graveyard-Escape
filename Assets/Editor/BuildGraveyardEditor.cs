@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 public static class BuildGraveyardEditor
 {
@@ -54,8 +55,17 @@ public static class BuildGraveyardEditor
         roomOrigin = room.transform.position;
         roomExclusion = GetRoomExclusion(room);
 
-        GameObject previous = GameObject.Find(RootName);
-        if (previous != null) Undo.DestroyObjectImmediate(previous);
+        GameObject previous = FindLoadedObject(RootName);
+        if (previous != null)
+        {
+            GameObject decorations = FindLoadedObject("My Decorations");
+            if (decorations != null && decorations.transform.IsChildOf(previous.transform))
+            {
+                Undo.SetTransformParent(decorations.transform, null, "Preserve My Decorations");
+                EditorSceneManager.MarkSceneDirty(decorations.scene);
+            }
+            Undo.DestroyObjectImmediate(previous);
+        }
         GameObject root = new GameObject(RootName);
         Undo.RegisterCreatedObjectUndo(root, "Build Graveyard");
         root.transform.position = roomOrigin;
@@ -64,11 +74,7 @@ public static class BuildGraveyardEditor
         Material earth = Mat("Cold Graveyard Dirt", new Color(0.20f, 0.21f, 0.20f));
         Material grass = Mat("Dead Blue Grey Grass", new Color(0.22f, 0.25f, 0.22f));
         Material path = Mat("Packed Cemetery Path", new Color(0.28f, 0.27f, 0.24f));
-        Material stoneA = Mat("Weathered Headstone", new Color(0.38f, 0.40f, 0.39f));
-        Material stoneB = Mat("Dark Headstone", new Color(0.27f, 0.30f, 0.30f));
-        Material stoneC = Mat("Pale Headstone", new Color(0.45f, 0.45f, 0.42f));
         Material iron = Mat("Cold Rusted Iron", new Color(0.22f, 0.19f, 0.17f), 0.35f);
-        Material bark = Mat("Bare Tree Bark", new Color(0.20f, 0.20f, 0.19f));
         Material towerMat = Mat("Clock Tower Stone", new Color(0.31f, 0.33f, 0.34f));
         Material clock = Mat("Clock Face", new Color(0.62f, 0.62f, 0.56f));
         Material dark = Mat("Deep Recess", new Color(0.07f, 0.085f, 0.09f));
@@ -81,8 +87,6 @@ public static class BuildGraveyardEditor
         BuildCombinedPathBorders(yard, iron, exitGateColliders);
         MakeEmpty(yard, "FireSpot", new MapPoint(-3.9f, 15.5f));
         MakeEmpty(yard, "TokenSpot", new MapPoint(-44.8f, -6f));
-        FillPlots(yard, stoneA, stoneB, stoneC, iron, bark);
-
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         RenderSettings.ambientLight = new Color(0.13f, 0.15f, 0.19f);
         RenderSettings.fog = true;
@@ -486,147 +490,37 @@ public static class BuildGraveyardEditor
         Make(parent, "Clock Tower Closed Door", PrimitiveType.Cube, p + new Vector3(0, 1.5f, 2.13f), new Vector3(1.45f, 2.8f, 0.2f), dark, true);
     }
 
-    private static void FillPlots(Transform parent, Material stoneA, Material stoneB, Material stoneC, Material iron, Material bark)
-    {
-        MapPoint[] puzzleGraves =
-        {
-            new MapPoint(-50f, 3f), new MapPoint(-36f, 2f), new MapPoint(-20f, 15f),
-            new MapPoint(-10f, 32f), new MapPoint(4f, 3f)
-        };
-        Material[] puzzleStones = { stoneA, stoneB, stoneC, stoneB, stoneA };
-        int[] puzzleShapes = { 0, 1, 2, 1, 0 };
-        for (int i = 0; i < puzzleGraves.Length; i++)
-            BuildHeadstone(parent, puzzleGraves[i], 1f, puzzleShapes[i], puzzleStones[i], iron, true, i);
-
-        System.Random random = new System.Random(12483);
-        int placed = 0, attempts = 0;
-        while (placed < 110 && attempts++ < 1800)
-        {
-            float u = -50f + (float)random.NextDouble() * 56f;
-            float v = -9f + (float)random.NextDouble() * 50f;
-            if (NearPath(u, v, 3.6f) || Distance(u, v, -42, 34) < 5f || Distance(u, v, -28.7f, 43.4f) < 3f ||
-                Distance(u, v, -44.8f, -6f) < 2f || Distance(u, v, -3.9f, 15.5f) < 2f) continue;
-            bool nearPuzzleGrave = false;
-            for (int i = 0; i < puzzleGraves.Length; i++)
-                if (Distance(u, v, puzzleGraves[i].u, puzzleGraves[i].v) < 2.2f) { nearPuzzleGrave = true; break; }
-            if (nearPuzzleGrave) continue;
-            int shape = placed % 3;
-            Material stone = shape == 0 ? stoneA : shape == 1 ? stoneB : stoneC;
-            float h = 0.8f + (float)random.NextDouble() * 0.65f;
-            Vector3 p = ToWorld(new MapPoint(u, v));
-            Bounds graveBounds = new Bounds(roomOrigin + p + Vector3.up * (h * 0.5f), new Vector3(0.9f, h + 0.45f, 0.45f));
-            if (graveBounds.Intersects(roomExclusion)) continue;
-            BuildHeadstone(parent, new MapPoint(u, v), h, shape, stone, iron, false, placed / 4 + 5);
-            if (placed % 4 == 0) BuildCross(parent, p + Vector3.up * (h + 0.35f), iron, false, placed / 4 + 5);
-            placed++;
-        }
-
-        // Low tombs are kept clear of every path.
-        int tombs = 0;
-        for (int i = 0; i < 16 && tombs < 12; i++)
-        {
-            float u = -49f + (i % 4) * 13.5f;
-            float v = -5f + (i / 4) * 11.5f;
-            if (NearPath(u, v, 5f) || Distance(u, v, -42, 34) < 6f) continue;
-            Vector3 p = ToWorld(new MapPoint(u, v));
-            Bounds tombBounds = new Bounds(roomOrigin + p + Vector3.up * 0.65f, new Vector3(2.5f, 1.4f, 1.55f));
-            if (tombBounds.Intersects(roomExclusion)) continue;
-            Make(parent, "Old Tomb Plinth", PrimitiveType.Cube, p + Vector3.up * 0.55f, new Vector3(2.3f, 1.1f, 1.35f), stoneB, false);
-            Make(parent, "Old Tomb Lid", PrimitiveType.Cube, p + Vector3.up * 1.18f, new Vector3(2.45f, 0.18f, 1.5f), stoneA, false);
-            tombs++;
-        }
-
-        // A deterministic scatter of broad, bare trees interrupts long views between plots.
-        int trees = 0;
-        for (int i = 0; i < 230 && trees < 64; i++)
-        {
-            float u = -50f + (float)random.NextDouble() * 56f;
-            float v = -9f + (float)random.NextDouble() * 50f;
-            if (NearPath(u, v, 5.4f) || Distance(u, v, -42, 34) < 7f || Distance(u, v, -28.7f, 43.4f) < 4f) continue;
-            BuildTree(parent, ToWorld(new MapPoint(u, v)), bark, trees);
-            trees++;
-        }
-    }
-
-    private static void BuildHeadstone(Transform parent, MapPoint mapPosition, float height, int shape,
-        Material stone, Material crossMat, bool inverted, int crossIndex)
-    {
-        Vector3 p = ToWorld(mapPosition);
-        if (shape == 0)
-            Make(parent, "Headstone Rectangular", PrimitiveType.Cube, p + Vector3.up * height * 0.5f, new Vector3(0.72f, height, 0.22f), stone, false);
-        else if (shape == 1)
-        {
-            Make(parent, "Headstone Arched", PrimitiveType.Cube, p + Vector3.up * height * 0.4f, new Vector3(0.72f, height * 0.8f, 0.22f), stone, false);
-            Make(parent, "Headstone Arch Cap", PrimitiveType.Sphere, p + Vector3.up * height * 0.8f, new Vector3(0.72f, 0.36f, 0.22f), stone, false);
-        }
-        else
-            Make(parent, "Headstone Tapered", PrimitiveType.Cylinder, p + Vector3.up * height * 0.5f, new Vector3(0.56f, height * 0.5f, 0.22f), stone, false);
-
-        if (inverted) BuildCross(parent, p + Vector3.up * (height + 0.35f), crossMat, true, crossIndex);
-    }
-
-    private static void BuildCross(Transform parent, Vector3 p, Material mat, bool inverted, int index)
-    {
-        GameObject cross = new GameObject(inverted ? "Cross Upside Down " + (index + 1).ToString("00") : "Grave Cross " + (index + 1).ToString("00"));
-        Undo.RegisterCreatedObjectUndo(cross, "Create Grave Cross");
-        cross.transform.SetParent(parent, false);
-        cross.transform.localPosition = p;
-        if (inverted) cross.transform.localRotation = Quaternion.Euler(0, 0, 180);
-        Make(cross.transform, "Cross Stem", PrimitiveType.Cube, new Vector3(0, 0.26f, 0), new Vector3(0.12f, 0.62f, 0.12f), mat, false);
-        Make(cross.transform, "Cross Arms", PrimitiveType.Cube, new Vector3(0, 0.32f, 0), new Vector3(0.42f, 0.12f, 0.12f), mat, false);
-        if (inverted)
-        {
-            BoxCollider trigger = Undo.AddComponent<BoxCollider>(cross);
-            trigger.center = new Vector3(0f, 0.3f, 0f);
-            trigger.size = new Vector3(0.52f, 0.72f, 0.24f);
-            trigger.isTrigger = true;
-            Undo.AddComponent<GraveCrossInteractable>(cross);
-            Transform[] pieces = cross.GetComponentsInChildren<Transform>(true);
-            for (int i = 0; i < pieces.Length; i++)
-            {
-                pieces[i].gameObject.isStatic = false;
-                GameObjectUtility.SetStaticEditorFlags(pieces[i].gameObject, (StaticEditorFlags)0);
-            }
-        }
-    }
-
-    private static void BuildTree(Transform parent, Vector3 p, Material bark, int index)
-    {
-        float height = 5.2f + (index % 4) * 0.45f;
-        Bounds treeBounds = new Bounds(roomOrigin + p + Vector3.up * (height * 0.5f), new Vector3(4.4f, height + 1.5f, 4.4f));
-        if (treeBounds.Intersects(roomExclusion)) return;
-        Make(parent, "Bare Tree Trunk", PrimitiveType.Cylinder, p + Vector3.up * height * 0.5f, new Vector3(0.42f, height * 0.5f, 0.42f), bark, false);
-        SetRotation(Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(-0.75f, height * 0.68f, 0), new Vector3(0.18f, 1.8f, 0.18f), bark, false), Quaternion.Euler(0, 0, 48));
-        SetRotation(Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(0.85f, height * 0.78f, 0.08f), new Vector3(0.17f, 2f, 0.17f), bark, false), Quaternion.Euler(0, 0, -46));
-        SetRotation(Make(parent, "Bare Tree Branch", PrimitiveType.Cylinder, p + new Vector3(-0.15f, height * 0.92f, 0.2f), new Vector3(0.14f, 1.6f, 0.14f), bark, false), Quaternion.Euler(25, 0, 18));
-    }
-
     private static void SetRotation(GameObject go, Quaternion rotation)
     {
         if (go != null) go.transform.localRotation = rotation;
     }
 
-    private static bool NearPath(float u, float v, float margin)
+    private static GameObject FindLoadedObject(string objectName)
     {
-        for (int r = 0; r < Paths.Length; r++)
-            for (int i = 0; i < Paths[r].Length - 1; i++)
+        for (int sceneIndex = 0; sceneIndex < SceneManager.sceneCount; sceneIndex++)
+        {
+            Scene scene = SceneManager.GetSceneAt(sceneIndex);
+            if (!scene.isLoaded) continue;
+            GameObject[] roots = scene.GetRootGameObjects();
+            for (int i = 0; i < roots.Length; i++)
             {
-                MapPoint a = Paths[r][i], b = Paths[r][i + 1];
-                float d;
-                if (Mathf.Abs(a.u - b.u) < 0.001f) d = Mathf.Abs(u - a.u);
-                else d = Mathf.Abs(v - a.v);
-                float low = Mathf.Min(a.u, b.u), high = Mathf.Max(a.u, b.u);
-                float lowV = Mathf.Min(a.v, b.v), highV = Mathf.Max(a.v, b.v);
-                if (Mathf.Abs(a.u - b.u) < 0.001f)
-                {
-                    if (v >= lowV && v <= highV && d < margin) return true;
-                }
-                else if (u >= low && u <= high && d < margin) return true;
+                GameObject found = FindInHierarchy(roots[i].transform, objectName);
+                if (found != null) return found;
             }
-        return false;
+        }
+        return null;
     }
 
-    private static float Distance(float u, float v, float x, float y) { return Vector2.Distance(new Vector2(u, v), new Vector2(x, y)); }
+    private static GameObject FindInHierarchy(Transform current, string objectName)
+    {
+        if (current.name == objectName) return current.gameObject;
+        for (int i = 0; i < current.childCount; i++)
+        {
+            GameObject found = FindInHierarchy(current.GetChild(i), objectName);
+            if (found != null) return found;
+        }
+        return null;
+    }
 
     private static GameObject MakeEmpty(Transform parent, string name, MapPoint p)
     {
