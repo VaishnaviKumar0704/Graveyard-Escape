@@ -17,6 +17,21 @@ public static class BuildGraveyardEditor
         public MapPoint(float u, float v) { this.u = u; this.v = v; }
     }
 
+    private struct PathRectangle
+    {
+        public float minU, maxU, minV, maxV;
+        public PathRectangle(float minU, float maxU, float minV, float maxV)
+        { this.minU = minU; this.maxU = maxU; this.minV = minV; this.maxV = maxV; }
+    }
+
+    private struct BorderSegment
+    {
+        public bool horizontal;
+        public float fixedCoordinate, start, end;
+        public BorderSegment(bool horizontal, float fixedCoordinate, float start, float end)
+        { this.horizontal = horizontal; this.fixedCoordinate = fixedCoordinate; this.start = start; this.end = end; }
+    }
+
     private static readonly MapPoint[][] Paths =
     {
         new[] { new MapPoint(0,0), new MapPoint(0,7.4f), new MapPoint(-44.8f,7.4f) },
@@ -59,10 +74,11 @@ public static class BuildGraveyardEditor
         Material dark = Mat("Deep Recess", new Color(0.07f, 0.085f, 0.09f));
 
         BuildGround(yard, earth, grass);
-        BuildPaths(yard, path, iron);
+        BuildPaths(yard, path);
         BuildFence(yard, iron);
         BuildTower(yard, towerMat, clock, dark);
-        BuildExitGate(yard, iron);
+        List<BoxCollider> exitGateColliders = BuildExitGate(yard, iron);
+        BuildCombinedPathBorders(yard, iron, exitGateColliders);
         MakeEmpty(yard, "FireSpot", new MapPoint(-3.9f, 15.5f));
         MakeEmpty(yard, "TokenSpot", new MapPoint(-44.8f, -6f));
         FillPlots(yard, stoneA, stoneB, stoneC, iron, bark);
@@ -203,7 +219,7 @@ public static class BuildGraveyardEditor
         if (collider) go.AddComponent<MeshCollider>().sharedMesh = mesh;
     }
 
-    private static void BuildPaths(Transform parent, Material path, Material edge)
+    private static void BuildPaths(Transform parent, Material path)
     {
         for (int route = 0; route < Paths.Length; route++)
         {
@@ -214,10 +230,6 @@ public static class BuildGraveyardEditor
                 Vector3 wa = ToWorld(a), wb = ToWorld(b);
                 Vector3 delta = wb - wa;
                 bool horizontal = Mathf.Abs(a.v - b.v) < 0.001f;
-                List<Vector2> blocked = new List<Vector2>();
-                CollectCrossings(a, b, horizontal, blocked);
-                List<Vector2> spans = OpenSpans(delta.magnitude, blocked);
-                Vector3 side = horizontal ? Vector3.forward * (PathWidth * 0.5f + 0.075f) : Vector3.right * (PathWidth * 0.5f + 0.075f);
                 Vector3 along = delta.normalized;
                 for (float start = 0f; start < delta.magnitude; start += 1.8f)
                 {
@@ -226,60 +238,195 @@ public static class BuildGraveyardEditor
                     Vector3 pathSize = horizontal ? new Vector3(end - start, 0.035f, PathWidth) : new Vector3(PathWidth, 0.035f, end - start);
                     Make(parent, "Path " + route + " Segment " + i, PrimitiveType.Cube, pathMid, pathSize, path, false);
                 }
-                for (int span = 0; span < spans.Count; span++)
+            }
+        }
+    }
+
+    private static void BuildCombinedPathBorders(Transform parent, Material material, List<BoxCollider> endpointColliders)
+    {
+        List<PathRectangle> rectangles = new List<PathRectangle>();
+        List<float> uCuts = new List<float>();
+        List<float> vCuts = new List<float>();
+        for (int route = 0; route < Paths.Length; route++)
+            for (int i = 0; i < Paths[route].Length - 1; i++)
+            {
+                MapPoint a = Paths[route][i], b = Paths[route][i + 1];
+                bool horizontal = Mathf.Abs(a.v - b.v) < 0.001f;
+                float minU = Mathf.Min(a.u, b.u) - (horizontal ? 0f : PathWidth * 0.5f);
+                float maxU = Mathf.Max(a.u, b.u) + (horizontal ? 0f : PathWidth * 0.5f);
+                float minV = Mathf.Min(a.v, b.v) - (horizontal ? PathWidth * 0.5f : 0f);
+                float maxV = Mathf.Max(a.v, b.v) + (horizontal ? PathWidth * 0.5f : 0f);
+                rectangles.Add(new PathRectangle(minU, maxU, minV, maxV));
+                uCuts.Add(minU); uCuts.Add(maxU); vCuts.Add(minV); vCuts.Add(maxV);
+            }
+
+        SortAndUnique(uCuts);
+        SortAndUnique(vCuts);
+        bool[,] occupied = new bool[uCuts.Count - 1, vCuts.Count - 1];
+        for (int u = 0; u < uCuts.Count - 1; u++)
+            for (int v = 0; v < vCuts.Count - 1; v++)
+            {
+                float midU = (uCuts[u] + uCuts[u + 1]) * 0.5f;
+                float midV = (vCuts[v] + vCuts[v + 1]) * 0.5f;
+                for (int rect = 0; rect < rectangles.Count; rect++)
                 {
-                    for (float start = spans[span].x; start < spans[span].y; start += 1.8f)
-                    {
-                        float end = Mathf.Min(start + 1.8f, spans[span].y);
-                        Vector3 edgeMid = wa + along * ((start + end) * 0.5f) + Vector3.up * 0.42f;
-                        AddPathEdge(parent, "Path Edge", edgeMid + side, end - start, horizontal, edge);
-                        AddPathEdge(parent, "Path Edge", edgeMid - side, end - start, horizontal, edge);
-                    }
+                    PathRectangle area = rectangles[rect];
+                    if (midU > area.minU && midU < area.maxU && midV > area.minV && midV < area.maxV)
+                    { occupied[u, v] = true; break; }
                 }
             }
-        }
-    }
 
-    private static void CollectCrossings(MapPoint a, MapPoint b, bool horizontal, List<Vector2> blocked)
-    {
-        float lo = horizontal ? Mathf.Min(a.u, b.u) : Mathf.Min(a.v, b.v);
-        float hi = horizontal ? Mathf.Max(a.u, b.u) : Mathf.Max(a.v, b.v);
-        for (int r = 0; r < Paths.Length; r++)
-            for (int i = 0; i < Paths[r].Length - 1; i++)
+        List<BorderSegment> outline = new List<BorderSegment>();
+        for (int u = 0; u < uCuts.Count - 1; u++)
+            for (int v = 0; v < vCuts.Count - 1; v++)
             {
-                MapPoint c = Paths[r][i], d = Paths[r][i + 1];
-                bool otherHorizontal = Mathf.Abs(c.v - d.v) < 0.001f;
-                if (horizontal == otherHorizontal) continue;
-                float coord = horizontal ? c.u : c.v;
-                float cross = horizontal ? a.v : a.u;
-                float otherLo = horizontal ? Mathf.Min(c.v, d.v) : Mathf.Min(c.u, d.u);
-                float otherHi = horizontal ? Mathf.Max(c.v, d.v) : Mathf.Max(c.u, d.u);
-                if (coord < lo || coord > hi || cross < otherLo || cross > otherHi) continue;
-                float along = horizontal ? Mathf.Abs(coord - a.u) : Mathf.Abs(coord - a.v);
-                blocked.Add(new Vector2(along - PathWidth * 0.5f - 0.12f, along + PathWidth * 0.5f + 0.12f));
+                if (!occupied[u, v]) continue;
+                if (u == 0 || !occupied[u - 1, v]) outline.Add(new BorderSegment(false, uCuts[u], vCuts[v], vCuts[v + 1]));
+                if (u == uCuts.Count - 2 || !occupied[u + 1, v]) outline.Add(new BorderSegment(false, uCuts[u + 1], vCuts[v], vCuts[v + 1]));
+                if (v == 0 || !occupied[u, v - 1]) outline.Add(new BorderSegment(true, vCuts[v], uCuts[u], uCuts[u + 1]));
+                if (v == vCuts.Count - 2 || !occupied[u, v + 1]) outline.Add(new BorderSegment(true, vCuts[v + 1], uCuts[u], uCuts[u + 1]));
             }
-    }
+        outline = MergeBorderSegments(outline);
+        outline = LeaveDoorwayOpen(outline);
+        outline = LeaveExitGateSpanToGate(outline);
 
-    private static List<Vector2> OpenSpans(float length, List<Vector2> blocked)
-    {
-        blocked.Sort((x, y) => x.x.CompareTo(y.x));
-        List<Vector2> spans = new List<Vector2>();
-        float cursor = 0f;
-        for (int i = 0; i < blocked.Count; i++)
+        List<BoxCollider> colliders = new List<BoxCollider>(endpointColliders);
+        for (int i = 0; i < outline.Count; i++)
         {
-            float start = Mathf.Clamp(blocked[i].x, 0f, length);
-            float end = Mathf.Clamp(blocked[i].y, 0f, length);
-            if (start > cursor + 0.2f) spans.Add(new Vector2(cursor, start));
-            cursor = Mathf.Max(cursor, end);
+            BoxCollider border = CreatePathBorder(parent, outline[i], material);
+            if (border != null) colliders.Add(border);
         }
-        if (length > cursor + 0.2f) spans.Add(new Vector2(cursor, length));
-        return spans;
+        Physics.SyncTransforms();
+        ValidatePathBorder(outline, colliders);
     }
 
-    private static void AddPathEdge(Transform parent, string name, Vector3 p, float length, bool horizontal, Material mat)
+    private static void SortAndUnique(List<float> values)
     {
-        Vector3 size = horizontal ? new Vector3(length, 0.84f, 0.15f) : new Vector3(0.15f, 0.84f, length);
-        Make(parent, name, PrimitiveType.Cube, p, size, mat, true);
+        values.Sort();
+        for (int i = values.Count - 1; i > 0; i--)
+        {
+            if (Mathf.Abs(values[i] - values[i - 1]) < 0.001f) values.RemoveAt(i);
+        }
+    }
+
+    private static List<BorderSegment> MergeBorderSegments(List<BorderSegment> segments)
+    {
+        segments.Sort((a, b) =>
+        {
+            int orientation = a.horizontal.CompareTo(b.horizontal);
+            if (orientation != 0) return orientation;
+            int fixedPosition = a.fixedCoordinate.CompareTo(b.fixedCoordinate);
+            return fixedPosition != 0 ? fixedPosition : a.start.CompareTo(b.start);
+        });
+        List<BorderSegment> merged = new List<BorderSegment>();
+        for (int i = 0; i < segments.Count; i++)
+        {
+            BorderSegment current = segments[i];
+            if (merged.Count > 0)
+            {
+                BorderSegment last = merged[merged.Count - 1];
+                if (last.horizontal == current.horizontal && Mathf.Abs(last.fixedCoordinate - current.fixedCoordinate) < 0.001f && current.start <= last.end + 0.001f)
+                {
+                    last.end = Mathf.Max(last.end, current.end);
+                    merged[merged.Count - 1] = last;
+                    continue;
+                }
+            }
+            merged.Add(current);
+        }
+        return merged;
+    }
+
+    private static List<BorderSegment> LeaveDoorwayOpen(List<BorderSegment> outline)
+    {
+        const float doorwayHalfWidth = 0.8f;
+        List<BorderSegment> result = new List<BorderSegment>();
+        for (int i = 0; i < outline.Count; i++)
+        {
+            BorderSegment edge = outline[i];
+            if (!edge.horizontal || Mathf.Abs(edge.fixedCoordinate) > 0.001f || edge.end <= -doorwayHalfWidth || edge.start >= doorwayHalfWidth)
+            { result.Add(edge); continue; }
+            if (edge.start < -doorwayHalfWidth)
+                result.Add(new BorderSegment(true, edge.fixedCoordinate, edge.start, -doorwayHalfWidth));
+            if (edge.end > doorwayHalfWidth)
+                result.Add(new BorderSegment(true, edge.fixedCoordinate, doorwayHalfWidth, edge.end));
+        }
+        return result;
+    }
+
+    private static List<BorderSegment> LeaveExitGateSpanToGate(List<BorderSegment> outline)
+    {
+        const float gateV = 43.4f;
+        const float gateMinU = -30.7f;
+        const float gateMaxU = -26.7f;
+        List<BorderSegment> result = new List<BorderSegment>();
+        for (int i = 0; i < outline.Count; i++)
+        {
+            BorderSegment edge = outline[i];
+            if (edge.horizontal && Mathf.Abs(edge.fixedCoordinate - gateV) < 0.001f &&
+                edge.start <= gateMinU + 0.001f && edge.end >= gateMaxU - 0.001f)
+            {
+                if (edge.start < gateMinU) result.Add(new BorderSegment(true, edge.fixedCoordinate, edge.start, gateMinU));
+                if (edge.end > gateMaxU) result.Add(new BorderSegment(true, edge.fixedCoordinate, gateMaxU, edge.end));
+            }
+            else result.Add(edge);
+        }
+        return result;
+    }
+
+    private static BoxCollider CreatePathBorder(Transform parent, BorderSegment segment, Material material)
+    {
+        float length = segment.end - segment.start;
+        if (length <= 0.001f) return null;
+        MapPoint midpoint = segment.horizontal
+            ? new MapPoint((segment.start + segment.end) * 0.5f, segment.fixedCoordinate)
+            : new MapPoint(segment.fixedCoordinate, (segment.start + segment.end) * 0.5f);
+        Vector3 position = ToWorld(midpoint) + Vector3.up * 0.42f;
+        Vector3 size = segment.horizontal ? new Vector3(length, 0.84f, 0.15f) : new Vector3(0.15f, 0.84f, length);
+        GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        Undo.RegisterCreatedObjectUndo(go, "Create Combined Path Border");
+        go.name = "Combined Path Border";
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = position;
+        go.transform.localScale = size;
+        go.GetComponent<Renderer>().sharedMaterial = material;
+        go.isStatic = true;
+        return go.GetComponent<BoxCollider>();
+    }
+
+    private static void ValidatePathBorder(List<BorderSegment> outline, List<BoxCollider> colliders)
+    {
+        const float sampleSpacing = 0.25f;
+        int gaps = 0;
+        for (int i = 0; i < outline.Count; i++)
+        {
+            BorderSegment edge = outline[i];
+            int samples = Mathf.Max(1, Mathf.CeilToInt((edge.end - edge.start) / sampleSpacing));
+            for (int sample = 0; sample <= samples; sample++)
+            {
+                float distance = Mathf.Lerp(edge.start, edge.end, sample / (float)samples);
+                if (edge.horizontal && Mathf.Abs(edge.fixedCoordinate) < 0.001f && distance >= -0.8f && distance <= 0.8f)
+                    continue;
+                MapPoint point = edge.horizontal
+                    ? new MapPoint(distance, edge.fixedCoordinate)
+                    : new MapPoint(edge.fixedCoordinate, distance);
+                Vector3 worldPoint = roomOrigin + ToWorld(point) + Vector3.up * 0.42f;
+                bool covered = false;
+                for (int collider = 0; collider < colliders.Count; collider++)
+                {
+                    if (colliders[collider] == null) continue;
+                    Bounds borderBounds = colliders[collider].bounds;
+                    borderBounds.Expand(0.02f);
+                    if (!borderBounds.Contains(worldPoint)) continue;
+                    covered = true;
+                    break;
+                }
+                if (covered) continue;
+                Debug.LogError("Path border gap at (u=" + point.u.ToString("F2") + ", v=" + point.v.ToString("F2") + ").");
+                gaps++;
+            }
+        }
+        if (gaps == 0) Debug.Log("Path border check passed: no gaps outside the room doorway.");
     }
 
     private static void BuildFence(Transform parent, Material iron)
@@ -307,18 +454,21 @@ public static class BuildGraveyardEditor
         }
     }
 
-    private static void BuildExitGate(Transform parent, Material iron)
+    private static List<BoxCollider> BuildExitGate(Transform parent, Material iron)
     {
+        List<BoxCollider> gateColliders = new List<BoxCollider>();
         Vector3 center = ToWorld(new MapPoint(-28.7f, 43.4f));
         for (int side = 0; side < 2; side++)
         {
             float x = (side == 0 ? -1f : 1f) * 1f;
-            Make(parent, "Exit Gate Closed Leaf " + (side == 0 ? "Left" : "Right"), PrimitiveType.Cube,
+            GameObject leaf = Make(parent, "Exit Gate Closed Leaf " + (side == 0 ? "Left" : "Right"), PrimitiveType.Cube,
                 center + new Vector3(x, 1.35f, 0), new Vector3(2f, 2.7f, 0.18f), iron, true);
+            if (leaf != null) gateColliders.Add(leaf.GetComponent<BoxCollider>());
             for (int i = 0; i < 5; i++)
                 Make(parent, "Exit Gate Bar", PrimitiveType.Cube, center + new Vector3(x - 0.8f + i * 0.4f, 1.35f, -0.11f), new Vector3(0.07f, 2.6f, 0.08f), iron, false);
         }
         Make(parent, "Exit Gate Latch", PrimitiveType.Cube, center + new Vector3(0, 1.4f, -0.15f), new Vector3(0.15f, 0.45f, 0.12f), iron, false);
+        return gateColliders;
     }
 
     private static void BuildTower(Transform parent, Material stone, Material clock, Material dark)
