@@ -4,6 +4,9 @@ using UnityEngine.InputSystem;
 [RequireComponent(typeof(CharacterController))]
 public class FirstPersonController : MonoBehaviour
 {
+    private const float JumpHeight = 1.2f;
+    private const float CrossInteractionDistance = 2.5f;
+
     [Header("Movement")]
     [SerializeField] private float walkSpeed = 5f;
     [SerializeField] private float gravity = -20f;
@@ -57,13 +60,37 @@ public class FirstPersonController : MonoBehaviour
         if (keyboard.aKey.isPressed) input.x -= 1f;
         input = Vector2.ClampMagnitude(input, 1f);
 
-        if (characterController.isGrounded && verticalSpeed < 0f)
-            verticalSpeed = -2f;
+        if (characterController.isGrounded)
+        {
+            if (keyboard.spaceKey.wasPressedThisFrame)
+                verticalSpeed = Mathf.Sqrt(-2f * gravity * JumpHeight);
+            else if (verticalSpeed < 0f)
+                verticalSpeed = -2f;
+        }
         verticalSpeed += gravity * Time.deltaTime;
 
         Vector3 movement = transform.right * input.x + transform.forward * input.y;
         movement = movement * walkSpeed + Vector3.up * verticalSpeed;
         characterController.Move(movement * Time.deltaTime);
+
+        TryFixGraveCross(keyboard, mouse);
+    }
+
+    private void TryFixGraveCross(Keyboard keyboard, Mouse mouse)
+    {
+        bool pressed = keyboard.eKey.wasPressedThisFrame || (mouse != null && mouse.leftButton.wasPressedThisFrame);
+        if (!pressed) return;
+
+        Transform view = cameraTransform;
+        if (view == null && Camera.main != null) view = Camera.main.transform;
+        if (view == null) return;
+
+        Ray ray = new Ray(view.position, view.forward);
+        if (!Physics.Raycast(ray, out RaycastHit hit, CrossInteractionDistance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Collide))
+            return;
+
+        GraveCrossInteractable cross = hit.collider.GetComponentInParent<GraveCrossInteractable>();
+        if (cross != null) cross.FixUpright();
     }
 
     private void Look(Vector2 mouseDelta)
