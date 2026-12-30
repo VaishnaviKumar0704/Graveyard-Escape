@@ -7,6 +7,8 @@ using UnityEngine.SceneManagement;
 public static class BuildGraveyardEditor
 {
     private const string RootName = "Generated Graveyard";
+    private const string PathTexturePath = "Assets/GeneratedGraveyard/Textures/OldCobblestone.png";
+    private const string PathMaterialPath = "Assets/GeneratedGraveyard/Materials/OldCobblestone.mat";
     private const float GroundY = 0.005f;
     private const float PathWidth = 4f;
     private static Bounds roomExclusion;
@@ -73,7 +75,7 @@ public static class BuildGraveyardEditor
 
         Material earth = Mat("Cold Graveyard Dirt", new Color(0.20f, 0.21f, 0.20f));
         Material grass = Mat("Dead Blue Grey Grass", new Color(0.22f, 0.25f, 0.22f));
-        Material path = Mat("Packed Cemetery Path", new Color(0.28f, 0.27f, 0.24f));
+        Material path = GetCobblestoneMaterial();
         Material iron = Mat("Cold Rusted Iron", new Color(0.22f, 0.19f, 0.17f), 0.35f);
         Material towerMat = Mat("Clock Tower Stone", new Color(0.31f, 0.33f, 0.34f));
         Material clock = Mat("Clock Face", new Color(0.62f, 0.62f, 0.56f));
@@ -238,12 +240,137 @@ public static class BuildGraveyardEditor
                 for (float start = 0f; start < delta.magnitude; start += 1.8f)
                 {
                     float end = Mathf.Min(start + 1.8f, delta.magnitude);
-                    Vector3 pathMid = wa + along * ((start + end) * 0.5f);
-                    Vector3 pathSize = horizontal ? new Vector3(end - start, 0.035f, PathWidth) : new Vector3(PathWidth, 0.035f, end - start);
-                    Make(parent, "Path " + route + " Segment " + i, PrimitiveType.Cube, pathMid, pathSize, path, false);
+                    Vector3 pathStart = wa + along * start;
+                    Vector3 pathEnd = wa + along * end;
+                    float half = PathWidth * 0.5f;
+                    Vector3 side = horizontal ? Vector3.forward * half : Vector3.right * half;
+                    CreatePathSurface(parent, "Path " + route + " Segment " + i,
+                        pathStart - side, pathEnd - side, pathEnd + side, pathStart + side, path);
                 }
             }
         }
+    }
+
+    private static void CreatePathSurface(Transform parent, string name, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Material material)
+    {
+        // World metre UVs keep the stone size consistent and make neighbouring segments meet cleanly.
+        float y = GroundY + 0.018f;
+        Vector3[] vertices = { parent.InverseTransformPoint(new Vector3(a.x, y, a.z)), parent.InverseTransformPoint(new Vector3(b.x, y, b.z)), parent.InverseTransformPoint(new Vector3(c.x, y, c.z)), parent.InverseTransformPoint(new Vector3(d.x, y, d.z)) };
+        Mesh mesh = new Mesh { name = name + " Mesh" };
+        mesh.vertices = vertices;
+        mesh.uv = new[] { new Vector2(a.x / 1.2f, a.z / 1.2f), new Vector2(b.x / 1.2f, b.z / 1.2f), new Vector2(c.x / 1.2f, c.z / 1.2f), new Vector2(d.x / 1.2f, d.z / 1.2f) };
+        bool reverse = Vector3.Cross(vertices[1] - vertices[0], vertices[2] - vertices[0]).y < 0f;
+        mesh.triangles = reverse ? new[] { 0, 1, 2, 0, 2, 3 } : new[] { 0, 2, 1, 0, 3, 2 };
+        mesh.RecalculateNormals();
+        GameObject go = new GameObject(name);
+        Undo.RegisterCreatedObjectUndo(go, "Create " + name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        go.isStatic = true;
+        // Path surfaces intentionally have no collider; exclude any part hidden by the room.
+        if (go.GetComponent<Renderer>().bounds.Intersects(roomExclusion)) Object.DestroyImmediate(go);
+    }
+
+    private static Material GetCobblestoneMaterial()
+    {
+        EnsureAssetFolder("Assets/GeneratedGraveyard");
+        EnsureAssetFolder("Assets/GeneratedGraveyard/Textures");
+        EnsureAssetFolder("Assets/GeneratedGraveyard/Materials");
+        Texture2D texture = AssetDatabase.LoadAssetAtPath<Texture2D>(PathTexturePath);
+        if (texture == null)
+        {
+            const int size = 512;
+            const int cells = 4;
+            Color[] pixels = new Color[size * size];
+            Vector2[,] centers = new Vector2[cells, cells];
+            System.Random random = new System.Random(43021);
+            for (int y = 0; y < cells; y++)
+                for (int x = 0; x < cells; x++)
+                    centers[x, y] = new Vector2((x + 0.5f + (float)(random.NextDouble() - 0.5) * 0.42f) / cells,
+                        (y + 0.5f + (float)(random.NextDouble() - 0.5) * 0.42f) / cells);
+            Color[] stoneColors = { new Color(0.35f,0.34f,0.31f), new Color(0.39f,0.37f,0.33f), new Color(0.31f,0.32f,0.31f), new Color(0.42f,0.39f,0.34f), new Color(0.36f,0.36f,0.34f) };
+            for (int py = 0; py < size; py++)
+                for (int px = 0; px < size; px++)
+                {
+                    float u = (float)px / size, v = (float)py / size;
+                    float nearest = 10f, second = 10f; int owner = 0;
+                    for (int cy = -1; cy <= cells; cy++) for (int cx = -1; cx <= cells; cx++)
+                    {
+                        int ix = (cx + cells) % cells, iy = (cy + cells) % cells;
+                        Vector2 p = centers[ix, iy] + new Vector2(cx / (float)cells, cy / (float)cells);
+                        float dx = (u - p.x) * 1.2f, dz = (v - p.y) * 1.2f;
+                        float dist = dx * dx + dz * dz;
+                        if (dist < nearest) { second = nearest; nearest = dist; owner = (iy * cells + ix); }
+                        else if (dist < second) second = dist;
+                    }
+                    float edge = Mathf.Sqrt(second) - Mathf.Sqrt(nearest);
+                    float grain = (PeriodicNoise(u, v, 48, 3) - 0.5f) * 0.055f;
+                    float wear = PeriodicNoise(u, v, 13, 11);
+                    Color stone = stoneColors[owner % stoneColors.Length] * (0.94f + wear * 0.12f + grain);
+                    // Narrow dark soil joints, with sparse muted moss tucked into a few edges.
+                    float gap = 1f - Mathf.SmoothStep(0.018f, 0.045f, edge);
+                    Color dirt = new Color(0.105f, 0.095f, 0.078f);
+                    float mossNoise = PeriodicNoise(u, v, 21, 17);
+                    float moss = gap * Mathf.SmoothStep(0.60f, 0.82f, mossNoise) * 0.42f;
+                    pixels[py * size + px] = Color.Lerp(Color.Lerp(stone, dirt, gap), new Color(0.19f,0.22f,0.13f), moss);
+                }
+            Texture2D generated = new Texture2D(size, size, TextureFormat.RGB24, true);
+            generated.SetPixels(pixels); generated.Apply(true, false);
+            System.IO.File.WriteAllBytes(PathTexturePath, generated.EncodeToPNG());
+            Object.DestroyImmediate(generated);
+            AssetDatabase.ImportAsset(PathTexturePath, ImportAssetOptions.ForceUpdate);
+            texture = AssetDatabase.LoadAssetAtPath<Texture2D>(PathTexturePath);
+            TextureImporter importer = AssetImporter.GetAtPath(PathTexturePath) as TextureImporter;
+            if (importer != null) { importer.wrapMode = TextureWrapMode.Repeat; importer.mipmapEnabled = true; importer.filterMode = FilterMode.Trilinear; importer.anisoLevel = 8; importer.textureCompression = TextureImporterCompression.CompressedHQ; importer.SaveAndReimport(); }
+        }
+        Material material = AssetDatabase.LoadAssetAtPath<Material>(PathMaterialPath);
+        if (material == null)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Standard");
+            material = new Material(shader);
+            AssetDatabase.CreateAsset(material, PathMaterialPath);
+        }
+        material.name = "Old Cobblestone Path";
+        material.color = Color.white;
+        if (material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", texture);
+        else if (material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
+        if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0f);
+        if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.18f);
+        EditorUtility.SetDirty(material);
+        AssetDatabase.SaveAssets();
+        return material;
+    }
+
+    private static float PeriodicNoise(float u, float v, int frequency, int seed)
+    {
+        int x = Mathf.FloorToInt(u * frequency), y = Mathf.FloorToInt(v * frequency);
+        float tx = Mathf.SmoothStep(0f, 1f, u * frequency - x), ty = Mathf.SmoothStep(0f, 1f, v * frequency - y);
+        float a = NoiseCorner(x, y, frequency, seed), b = NoiseCorner(x + 1, y, frequency, seed);
+        float c = NoiseCorner(x, y + 1, frequency, seed), d = NoiseCorner(x + 1, y + 1, frequency, seed);
+        return Mathf.Lerp(Mathf.Lerp(a, b, tx), Mathf.Lerp(c, d, tx), ty);
+    }
+
+    private static float NoiseCorner(int x, int y, int frequency, int seed)
+    {
+        unchecked
+        {
+            x = (x % frequency + frequency) % frequency;
+            y = (y % frequency + frequency) % frequency;
+            uint h = (uint)(x * 374761393 + y * 668265263 + seed * 1442695041);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return (h & 0x00ffffff) / 16777215f;
+        }
+    }
+
+    private static void EnsureAssetFolder(string path)
+    {
+        if (AssetDatabase.IsValidFolder(path)) return;
+        string parent = path.Substring(0, path.LastIndexOf('/'));
+        string leaf = path.Substring(path.LastIndexOf('/') + 1);
+        if (!AssetDatabase.IsValidFolder(parent)) EnsureAssetFolder(parent);
+        AssetDatabase.CreateFolder(parent, leaf);
     }
 
     private static void BuildCombinedPathBorders(Transform parent, Material material, List<BoxCollider> endpointColliders)
