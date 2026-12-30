@@ -66,7 +66,22 @@ public static class BuildClockTowerEditor
                 Part(root, "Tower Buttress Band", PrimitiveType.Cube, p + new Vector3(x, 1.6f + band * 2.2f, z), new Vector3(0.56f, 0.18f, 0.56f), stone, false);
         }
         for (int band = 0; band < 3; band++)
-            Part(root, "Tower Stone Course", PrimitiveType.Cube, p + new Vector3(0, 2.2f + band * 2.4f, 2.39f), new Vector3(4.55f, 0.11f, 0.12f), trim, false);
+        {
+            float courseY = 2.2f + band * 2.4f;
+            if (band == 0)
+            {
+                const float courseWidth = 4.55f;
+                const float doorwayGap = 1.6f;
+                float sectionWidth = (courseWidth - doorwayGap) * 0.5f;
+                float sectionCenter = (courseWidth + doorwayGap) * 0.25f;
+                Part(root, "Tower Stone Course", PrimitiveType.Cube, p + new Vector3(-sectionCenter, courseY, 2.39f), new Vector3(sectionWidth, 0.11f, 0.12f), trim, false);
+                Part(root, "Tower Stone Course", PrimitiveType.Cube, p + new Vector3(sectionCenter, courseY, 2.39f), new Vector3(sectionWidth, 0.11f, 0.12f), trim, false);
+            }
+            else
+            {
+                Part(root, "Tower Stone Course", PrimitiveType.Cube, p + new Vector3(0, courseY, 2.39f), new Vector3(4.55f, 0.11f, 0.12f), trim, false);
+            }
+        }
 
         BuildClockFace(root, p, clock, metal, trim);
         BuildDoor(root, p, stone);
