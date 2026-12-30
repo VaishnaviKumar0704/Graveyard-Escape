@@ -45,8 +45,14 @@ public static class BuildClockTowerEditor
         Material metal = MakeMaterial("Tower Clock Iron", new Color(0.10f, 0.11f, 0.12f), 0.65f);
         Material red = MakeMaterial("Tower Button Red", new Color(0.85f, 0.035f, 0.02f), 0.08f);
 
-        Part(root, "Tower Foundation", PrimitiveType.Cube, p + Vector3.up * 0.45f, new Vector3(5.5f, 0.9f, 5.5f), stone, true);
-        Part(root, "Tower Interior Floor", PrimitiveType.Cube, p + Vector3.up * 0.96f, new Vector3(3.65f, 0.12f, 3.65f), dark, true);
+        const float foundationGap = 1.6f;
+        float foundationWingWidth = (5.5f - foundationGap) * 0.5f;
+        float foundationWingCenter = (5.5f + foundationGap) * 0.25f;
+        Part(root, "Tower Foundation Left Wing", PrimitiveType.Cube, p + new Vector3(-foundationWingCenter, 0.45f, 0f), new Vector3(foundationWingWidth, 0.9f, 5.5f), stone, true);
+        Part(root, "Tower Foundation Right Wing", PrimitiveType.Cube, p + new Vector3(foundationWingCenter, 0.45f, 0f), new Vector3(foundationWingWidth, 0.9f, 5.5f), stone, true);
+        Part(root, "Tower Foundation Back", PrimitiveType.Cube, p + new Vector3(0f, 0.45f, -0.65f), new Vector3(foundationGap, 0.9f, 4.2f), stone, true);
+        Part(root, "Tower Interior Floor", PrimitiveType.Cube, p + new Vector3(0f, 0.96f, 0.475f), new Vector3(3.65f, 0.12f, 4.6f), dark, true);
+        BuildEntranceRamp(root, p, stone);
         Part(root, "Tower Back Wall", PrimitiveType.Cube, p + new Vector3(0, 5.35f, -2.12f), new Vector3(4.5f, 9.0f, 0.45f), stone, true);
         Part(root, "Tower Left Wall", PrimitiveType.Cube, p + new Vector3(-2.12f, 5.35f, 0), new Vector3(0.45f, 9.0f, 3.8f), stone, true);
         Part(root, "Tower Right Wall", PrimitiveType.Cube, p + new Vector3(2.12f, 5.35f, 0), new Vector3(0.45f, 9.0f, 3.8f), stone, true);
@@ -161,6 +167,22 @@ public static class BuildClockTowerEditor
         serialized.FindProperty("door").objectReferenceValue = door;
         serialized.ApplyModifiedPropertiesWithoutUndo();
         button.AddComponent<GeneratedClockTowerPart>();
+    }
+
+    private static void BuildEntranceRamp(Transform root, Vector3 p, Material material)
+    {
+        const float rampLength = 2.5f;
+        const float rampRise = 1.02f;
+        const float rampThickness = 0.18f;
+        const float rampWidth = 1.9f;
+        const float nearEdge = 2.75f;
+        float angle = Mathf.Asin(rampRise / rampLength) * Mathf.Rad2Deg;
+        float horizontalLength = rampLength * Mathf.Cos(angle * Mathf.Deg2Rad);
+        float centerY = rampRise * 0.5f - rampThickness * 0.5f * Mathf.Cos(angle * Mathf.Deg2Rad);
+        float centerZ = nearEdge + horizontalLength * 0.5f;
+        Part(root, "Tower Entrance Ramp", PrimitiveType.Cube,
+            p + new Vector3(0f, centerY, centerZ), new Vector3(rampWidth, rampThickness, rampLength),
+            material, true, Quaternion.Euler(angle, 0f, 0f));
     }
 
     private static GameObject Part(Transform parent, string name, PrimitiveType type, Vector3 localPosition, Vector3 scale, Material material, bool collider, Quaternion? rotation = null)

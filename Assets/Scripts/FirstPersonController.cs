@@ -24,6 +24,8 @@ public class FirstPersonController : MonoBehaviour
         characterController = GetComponent<CharacterController>();
         if (cameraTransform == null && Camera.main != null)
             cameraTransform = Camera.main.transform;
+        if (GetComponent<PlayerInteraction>() == null)
+            gameObject.AddComponent<PlayerInteraction>();
 
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
