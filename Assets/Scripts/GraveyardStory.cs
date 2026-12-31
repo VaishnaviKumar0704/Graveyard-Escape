@@ -2,15 +2,17 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
 public sealed class GraveyardStory : MonoBehaviour
 {
     private const string DayOneNoteText = "You are a graveyard watchkeeper. You have 5 days to exit, or you will stay here as the graveyard watchman forever.";
-    private const string DayTwoNoteText = "A token is hidden somewhere. You have 5 minutes to find it, open the gate and exit.";
+    private const string DayTwoNoteText = "A token is hidden somewhere. You have 3 minutes to find it, open the gate and exit.";
     private static readonly Color BloodRed = new Color(0.48f, 0.012f, 0.035f, 1f);
 
     public static GraveyardStory Instance { get; private set; }
     public UnityEvent OnTokenNoteClosed = new UnityEvent();
+    public UnityEvent TimeExpired = new UnityEvent();
 
     private Transform player;
     private FirstPersonController playerControls;
@@ -19,10 +21,19 @@ public sealed class GraveyardStory : MonoBehaviour
     private Transform fireTarget;
     private TowerButtonInteractable towerButton;
     private TowerFireSequence fireSequence;
+    private GameObject tokenObject;
+    private GameObject exitGateRoot;
+    private GameObject[] fallbackGateParts = new GameObject[0];
+    private GameObject exitGateInteractionObject;
     private bool wakeListenerBound;
     private bool buttonListenerBound;
     private bool tabCursorActive;
     private bool blackoutWasActive;
+    private bool tokenHuntStarted;
+    private bool timerActive;
+    private bool hasToken;
+    private bool timeExpired;
+    private bool escaped;
     private bool dayTwo;
     private bool noteOpen;
     private bool dayOneThoughtShown;
@@ -38,6 +49,7 @@ public sealed class GraveyardStory : MonoBehaviour
     private bool restoreControllerEnabled;
     private float titleRemaining;
     private float thoughtRemaining;
+    private float timerRemaining;
     private float taskAge;
     private float taskFadeRemaining;
     private float taskIntroRemaining;
@@ -54,6 +66,7 @@ public sealed class GraveyardStory : MonoBehaviour
     private GUIStyle noteStyle;
     private GUIStyle thoughtStyle;
     private GUIStyle hintStyle;
+    private GUIStyle timerStyle;
     private Font bloodFont;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -90,6 +103,9 @@ public sealed class GraveyardStory : MonoBehaviour
         bloodFont = Resources.Load<Font>("BloodFont");
         if (bloodFont == null && fonts.Length > 0) bloodFont = fonts[0];
         if (bloodFont == null) Debug.LogWarning("Resources/BloodFont not found; using the built-in handwritten-style fallback.", this);
+
+        OnTokenNoteClosed.AddListener(StartTokenHunt);
+        SetupExitGateInteraction();
 
         GameObject desk = GameObject.Find("Worn Desk Top");
         if (desk != null)
@@ -128,6 +144,11 @@ public sealed class GraveyardStory : MonoBehaviour
             dayOneTaskPending = false;
         }
         blackoutWasActive = blackoutActive;
+        if (timerActive && !noteOpen && !escaped)
+        {
+            timerRemaining = Mathf.Max(0f, timerRemaining - Time.unscaledDeltaTime);
+            if (timerRemaining <= 0f) ExpireTokenHunt();
+        }
         if (titleRemaining > 0f) titleRemaining -= Time.unscaledDeltaTime;
         if (thoughtRemaining > 0f)
         {
@@ -209,6 +230,159 @@ public sealed class GraveyardStory : MonoBehaviour
         CompleteTask();
         QueueThought("Oh no, what is that? I should go and check it out.");
         pendingTaskText = "Go to the campsite.";
+    }
+
+    private void StartTokenHunt()
+    {
+        if (tokenHuntStarted || escaped) return;
+        tokenHuntStarted = true;
+        timerActive = true;
+        timerRemaining = 180f;
+        timeExpired = false;
+        hasToken = false;
+        ShowTask("Find the token.");
+        SpawnTokenUnderBed();
+    }
+
+    private void SpawnTokenUnderBed()
+    {
+        GameObject bed = FindSceneObject("Bed Mattress");
+        if (bed == null)
+        {
+            Debug.LogWarning("Bed Mattress was not found; the token could not be placed.", this);
+            return;
+        }
+
+        GameObject token = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        token.name = "Red Graveyard Token";
+        token.transform.position = new Vector3(bed.transform.position.x, 0.09f, bed.transform.position.z);
+        token.transform.rotation = Quaternion.identity;
+        token.transform.localScale = new Vector3(0.18f, 0.025f, 0.18f);
+        Renderer renderer = token.GetComponent<Renderer>();
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null) shader = Shader.Find("Standard");
+        Material material = new Material(shader);
+        material.name = "Glowing Red Token Material";
+        Color tokenRed = new Color(0.72f, 0.015f, 0.035f);
+        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", tokenRed);
+        if (material.HasProperty("_Color")) material.SetColor("_Color", tokenRed);
+        if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", 0.8f);
+        if (material.HasProperty("_EmissionColor"))
+        {
+            material.EnableKeyword("_EMISSION");
+            material.SetColor("_EmissionColor", new Color(0.35f, 0f, 0.02f));
+        }
+        renderer.sharedMaterial = material;
+
+        Light glow = token.AddComponent<Light>();
+        glow.type = LightType.Point;
+        glow.color = new Color(1f, 0.025f, 0.055f);
+        glow.intensity = 0.65f;
+        glow.range = 1.3f;
+        glow.shadows = LightShadows.None;
+
+        TokenPickupInteractable pickup = token.AddComponent<TokenPickupInteractable>();
+        pickup.Configure(this);
+        tokenObject = token;
+    }
+
+    internal bool CanPickUpToken => timerActive && !hasToken;
+
+    internal void PickUpToken()
+    {
+        if (!CanPickUpToken) return;
+        hasToken = true;
+        if (tokenObject != null) Destroy(tokenObject);
+        tokenObject = null;
+        ShowTask("Open the gate and exit.");
+    }
+
+    private void SetupExitGateInteraction()
+    {
+        exitGateRoot = FindSceneObject("ExitGate");
+        List<GameObject> gateObjects = new List<GameObject>();
+        if (exitGateRoot != null)
+        {
+            gateObjects.Add(exitGateRoot);
+        }
+        else
+        {
+            GameObject graveyard = FindSceneObject("Generated Graveyard");
+            if (graveyard != null)
+            {
+                Transform[] descendants = graveyard.GetComponentsInChildren<Transform>(true);
+                for (int i = 0; i < descendants.Length; i++)
+                    if (descendants[i].name.StartsWith("Exit Gate")) gateObjects.Add(descendants[i].gameObject);
+            }
+            if (gateObjects.Count > 0)
+                Debug.LogWarning("ExitGate was not found; using the existing Exit Gate mesh group.", this);
+        }
+
+        if (gateObjects.Count == 0)
+        {
+            Debug.LogWarning("ExitGate and the existing Exit Gate mesh group were not found.", this);
+            return;
+        }
+
+        fallbackGateParts = gateObjects.ToArray();
+        bool hasBounds = false;
+        Bounds gateBounds = new Bounds();
+        for (int i = 0; i < fallbackGateParts.Length; i++)
+        {
+            Renderer[] renderers = fallbackGateParts[i].GetComponentsInChildren<Renderer>(true);
+            for (int r = 0; r < renderers.Length; r++)
+            {
+                if (!hasBounds) { gateBounds = renderers[r].bounds; hasBounds = true; }
+                else gateBounds.Encapsulate(renderers[r].bounds);
+            }
+        }
+
+        exitGateInteractionObject = new GameObject("ExitGate Interaction Point");
+        exitGateInteractionObject.transform.position = hasBounds ? gateBounds.center : fallbackGateParts[0].transform.position;
+        exitGateInteractionObject.AddComponent<ExitGateStoryInteractable>().Configure(this);
+    }
+
+    internal bool CanInteractWithExitGate => !escaped;
+
+    internal void InteractWithExitGate()
+    {
+        if (escaped) return;
+        if (!hasToken)
+        {
+            thoughtQueue.Clear();
+            thoughtText = "The gate is locked.";
+            thoughtRemaining = 2.5f;
+            return;
+        }
+
+        escaped = true;
+        timerActive = false;
+        RemoveTask();
+        if (exitGateRoot != null) exitGateRoot.SetActive(false);
+        else
+            for (int i = 0; i < fallbackGateParts.Length; i++)
+                if (fallbackGateParts[i] != null) fallbackGateParts[i].SetActive(false);
+
+        if (playerControls != null) playerControls.enabled = false;
+        if (characterController != null) characterController.enabled = false;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void ExpireTokenHunt()
+    {
+        if (!timerActive) return;
+        timerActive = false;
+        timeExpired = true;
+        if (!hasToken && tokenObject != null) tokenObject.SetActive(false);
+        TimeExpired.Invoke();
+    }
+
+    private void RestartCurrentScene()
+    {
+        Scene activeScene = SceneManager.GetActiveScene();
+        if (activeScene.buildIndex >= 0) SceneManager.LoadScene(activeScene.buildIndex);
+        else SceneManager.LoadScene(activeScene.name);
     }
 
     private void UpdateTabCursor()
@@ -315,6 +489,11 @@ public sealed class GraveyardStory : MonoBehaviour
         roomBoundsReady = true;
     }
 
+    private static GameObject FindSceneObject(string objectName)
+    {
+        return GameObject.Find(objectName);
+    }
+
     private GameObject CreatePaper(string objectName, Vector3 position, Quaternion rotation, string text, bool initiallyActive)
     {
         GameObject paper = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -401,6 +580,12 @@ public sealed class GraveyardStory : MonoBehaviour
     private void OnGUI()
     {
         EnsureStyles();
+        if (tokenHuntStarted && !escaped) DrawCountdown();
+        if (escaped)
+        {
+            DrawEscapeScreen();
+            return;
+        }
         if (titleRemaining > 0f && !string.IsNullOrEmpty(titleText))
         {
             float alpha = Mathf.Clamp01(Mathf.Min(titleRemaining, 1.2f) / 1.2f);
@@ -429,6 +614,40 @@ public sealed class GraveyardStory : MonoBehaviour
         GUI.color = old;
         GUI.Label(new Rect(note.x + 40f, note.y + 36f, width - 80f, height - 100f), openNoteText, noteStyle);
         GUI.Label(new Rect(note.x, note.yMax - 56f, width, 36f), "Press E to close", hintStyle);
+    }
+
+    private void DrawCountdown()
+    {
+        int totalSeconds = Mathf.CeilToInt(timerRemaining);
+        string text = (totalSeconds / 60).ToString("0") + ":" + (totalSeconds % 60).ToString("00");
+        float margin = Mathf.Clamp(Screen.width * 0.025f, 12f, 36f);
+        float width = Mathf.Clamp(Screen.width * 0.15f, 100f, 190f);
+        float height = Mathf.Clamp(Screen.height * 0.06f, 42f, 68f);
+        Rect rect = new Rect(margin, margin, width, height);
+        Color old = GUI.color;
+        GUI.color = new Color(0.03f, 0.01f, 0.015f, 0.76f);
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = new Color(1f, 0.78f, 0.78f, 1f);
+        GUI.Label(rect, text, timerStyle);
+        GUI.color = old;
+    }
+
+    private void DrawEscapeScreen()
+    {
+        Color old = GUI.color;
+        GUI.color = new Color(0.015f, 0f, 0.008f, 0.76f);
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = old;
+        float width = Mathf.Min(Screen.width * 0.6f, 620f);
+        float height = Mathf.Min(Screen.height * 0.35f, 260f);
+        Rect panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
+        GUI.color = new Color(0.13f, 0.025f, 0.035f, 0.97f);
+        GUI.DrawTexture(panel, Texture2D.whiteTexture);
+        GUI.color = old;
+        titleStyle.normal.textColor = BloodRed;
+        GUI.Label(new Rect(panel.x, panel.y + 24f, panel.width, panel.height * 0.52f), "You escaped!", titleStyle);
+        Rect restart = new Rect(panel.center.x - 90f, panel.yMax - 78f, 180f, 48f);
+        if (GUI.Button(restart, "Restart")) RestartCurrentScene();
     }
 
     private void DrawTaskTracker()
@@ -563,5 +782,12 @@ public sealed class GraveyardStory : MonoBehaviour
             fontStyle = FontStyle.Bold
         };
         hintStyle.normal.textColor = new Color(0.2f, 0.1f, 0.08f);
+        timerStyle = new GUIStyle(GUI.skin.label)
+        {
+            alignment = TextAnchor.MiddleCenter,
+            fontSize = Mathf.Clamp(Screen.height / 22, 22, 46),
+            fontStyle = FontStyle.Bold
+        };
+        timerStyle.normal.textColor = new Color(1f, 0.8f, 0.8f);
     }
 }
