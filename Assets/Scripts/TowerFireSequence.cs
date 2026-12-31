@@ -1,11 +1,15 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.InputSystem;
 
 public sealed class TowerFireSequence : MonoBehaviour
 {
     private const float TriggerDistance = 4f;
     private static readonly Color BloodRed = new Color(0.46f, 0.006f, 0.018f, 1f);
+
+    public UnityEvent OnPlayerWoke = new UnityEvent();
+    public bool IsBlackoutSequenceActive => sequenceStarted && !sequenceComplete;
 
     private TowerButtonInteractable button;
     private Transform fireTarget;
@@ -257,6 +261,7 @@ public sealed class TowerFireSequence : MonoBehaviour
             yield return new WaitForSeconds(0.25f);
             yield return Fade(1f, 0f, 2.4f);
             sequenceComplete = true;
+            OnPlayerWoke.Invoke();
         }
         finally
         {
