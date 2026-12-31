@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
@@ -14,8 +15,12 @@ public sealed class GraveyardStory : MonoBehaviour
     public UnityEvent OnTokenNoteClosed = new UnityEvent();
     public UnityEvent TimeExpired = new UnityEvent();
 
+    [SerializeField, Tooltip("For testing only: use a 15 second token timer instead of 3 minutes.")]
+    private bool use15SecondTimerForTesting;
+
     private Transform player;
     private FirstPersonController playerControls;
+    private PlayerInteraction playerInteraction;
     private CharacterController characterController;
     private Camera playerCamera;
     private Transform fireTarget;
@@ -25,6 +30,11 @@ public sealed class GraveyardStory : MonoBehaviour
     private GameObject exitGateRoot;
     private GameObject[] fallbackGateParts = new GameObject[0];
     private GameObject exitGateInteractionObject;
+    private bool exitGateInitiallyActive;
+    private bool[] fallbackGateInitiallyActive = new bool[0];
+    private GameObject deathGhost;
+    private AudioSource deathScreamSource;
+    private Texture2D ghostEllipseTexture;
     private bool wakeListenerBound;
     private bool buttonListenerBound;
     private bool tabCursorActive;
@@ -34,6 +44,10 @@ public sealed class GraveyardStory : MonoBehaviour
     private bool hasToken;
     private bool timeExpired;
     private bool escaped;
+    private bool deathSequenceActive;
+    private bool deathFinalScreen;
+    private bool deathGhostVisible;
+    private bool startTimerAfterTitle;
     private bool dayTwo;
     private bool noteOpen;
     private bool dayOneThoughtShown;
@@ -45,11 +59,13 @@ public sealed class GraveyardStory : MonoBehaviour
     private bool roomBoundsReady;
     private bool enteredRoom;
     private bool wasInsideRoom;
+    private int currentDay = 1;
     private bool restoreControlsEnabled;
     private bool restoreControllerEnabled;
     private float titleRemaining;
     private float thoughtRemaining;
     private float timerRemaining;
+    private float deathFadeAlpha;
     private float taskAge;
     private float taskFadeRemaining;
     private float taskIntroRemaining;
@@ -58,6 +74,7 @@ public sealed class GraveyardStory : MonoBehaviour
     private string thoughtText;
     private string taskText;
     private string pendingTaskText;
+    private string deathMessage;
     private readonly Queue<string> thoughtQueue = new Queue<string>();
     private Bounds roomBounds;
     private GameObject dayOnePaper;
@@ -85,6 +102,8 @@ public sealed class GraveyardStory : MonoBehaviour
         {
             player = playerObject.transform;
             playerControls = playerObject.GetComponent<FirstPersonController>();
+            playerInteraction = playerObject.GetComponent<PlayerInteraction>();
+            if (playerInteraction == null) playerInteraction = playerObject.AddComponent<PlayerInteraction>();
             characterController = playerObject.GetComponent<CharacterController>();
             playerCamera = playerObject.GetComponentInChildren<Camera>();
         }
@@ -105,6 +124,7 @@ public sealed class GraveyardStory : MonoBehaviour
         if (bloodFont == null) Debug.LogWarning("Resources/BloodFont not found; using the built-in handwritten-style fallback.", this);
 
         OnTokenNoteClosed.AddListener(StartTokenHunt);
+        TimeExpired.AddListener(BeginDeathSequence);
         SetupExitGateInteraction();
 
         GameObject desk = GameObject.Find("Worn Desk Top");
@@ -129,6 +149,10 @@ public sealed class GraveyardStory : MonoBehaviour
             fireSequence.OnPlayerWoke.RemoveListener(OnPlayerWoke);
         if (buttonListenerBound && towerButton != null)
             towerButton.OnPressed.RemoveListener(OnTowerButtonPressed);
+        TimeExpired.RemoveListener(BeginDeathSequence);
+        OnTokenNoteClosed.RemoveListener(StartTokenHunt);
+        if (deathScreamSource != null) Destroy(deathScreamSource);
+        if (ghostEllipseTexture != null) Destroy(ghostEllipseTexture);
     }
 
     private void Update()
@@ -144,12 +168,20 @@ public sealed class GraveyardStory : MonoBehaviour
             dayOneTaskPending = false;
         }
         blackoutWasActive = blackoutActive;
-        if (timerActive && !noteOpen && !escaped)
+        if (timerActive && !noteOpen && !escaped && !deathSequenceActive)
         {
             timerRemaining = Mathf.Max(0f, timerRemaining - Time.unscaledDeltaTime);
             if (timerRemaining <= 0f) ExpireTokenHunt();
         }
-        if (titleRemaining > 0f) titleRemaining -= Time.unscaledDeltaTime;
+        if (titleRemaining > 0f)
+        {
+            titleRemaining = Mathf.Max(0f, titleRemaining - Time.unscaledDeltaTime);
+            if (titleRemaining <= 0f && startTimerAfterTitle)
+            {
+                startTimerAfterTitle = false;
+                StartTokenHunt();
+            }
+        }
         if (thoughtRemaining > 0f)
         {
             thoughtRemaining -= Time.unscaledDeltaTime;
@@ -178,7 +210,7 @@ public sealed class GraveyardStory : MonoBehaviour
             else if (taskIntroFadeRemaining > 0f) taskIntroFadeRemaining -= Time.unscaledDeltaTime;
         }
 
-        if (noteOpen || player == null) return;
+        if (noteOpen || deathSequenceActive || deathFinalScreen || escaped || player == null) return;
         CheckRoomExit();
         if (!fireThoughtShown && fireTarget != null && IsVisible(fireTarget, 24f))
         {
@@ -234,12 +266,13 @@ public sealed class GraveyardStory : MonoBehaviour
 
     private void StartTokenHunt()
     {
-        if (tokenHuntStarted || escaped) return;
+        if (tokenHuntStarted || escaped || deathSequenceActive || currentDay < 2) return;
         tokenHuntStarted = true;
         timerActive = true;
-        timerRemaining = 180f;
+        timerRemaining = use15SecondTimerForTesting ? 15f : 180f;
         timeExpired = false;
         hasToken = false;
+        if (tokenObject != null) Destroy(tokenObject);
         ShowTask("Find the token.");
         SpawnTokenUnderBed();
     }
@@ -325,6 +358,16 @@ public sealed class GraveyardStory : MonoBehaviour
         }
 
         fallbackGateParts = gateObjects.ToArray();
+        if (exitGateRoot != null)
+        {
+            exitGateInitiallyActive = exitGateRoot.activeSelf;
+        }
+        else
+        {
+            fallbackGateInitiallyActive = new bool[fallbackGateParts.Length];
+            for (int i = 0; i < fallbackGateParts.Length; i++)
+                fallbackGateInitiallyActive[i] = fallbackGateParts[i] != null && fallbackGateParts[i].activeSelf;
+        }
         bool hasBounds = false;
         Bounds gateBounds = new Bounds();
         for (int i = 0; i < fallbackGateParts.Length; i++)
@@ -378,6 +421,214 @@ public sealed class GraveyardStory : MonoBehaviour
         TimeExpired.Invoke();
     }
 
+    private void BeginDeathSequence()
+    {
+        if (deathSequenceActive || deathFinalScreen || escaped) return;
+        StartCoroutine(PlayDeathSequence());
+    }
+
+    private IEnumerator PlayDeathSequence()
+    {
+        deathSequenceActive = true;
+        deathFadeAlpha = 0f;
+        deathMessage = null;
+        deathGhostVisible = true;
+        RemoveTask();
+        thoughtQueue.Clear();
+        thoughtText = null;
+        thoughtRemaining = 0f;
+        pendingTaskText = null;
+        dayOneTaskPending = false;
+        noteOpen = false;
+        openNoteText = null;
+        SetPlayerControlsEnabled(false);
+        tabCursorActive = false;
+        Cursor.lockState = CursorLockMode.Locked;
+        Cursor.visible = false;
+
+        CreateDeathGhost();
+        PlayDeathScream();
+        yield return new WaitForSecondsRealtime(2f);
+        if (deathScreamSource != null) deathScreamSource.Stop();
+        if (deathGhost != null) Destroy(deathGhost);
+        deathGhost = null;
+        deathGhostVisible = false;
+
+        yield return FadeDeathOverlay(0f, 1f, 0.9f);
+        if (currentDay >= 5)
+        {
+            deathMessage = "You are the graveyard watchman forever.";
+            deathFinalScreen = true;
+            deathSequenceActive = false;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            yield break;
+        }
+
+        deathMessage = "You died";
+        yield return new WaitForSecondsRealtime(1.8f);
+        currentDay++;
+        PrepareNextDay();
+        SetPlayerControlsEnabled(true);
+        deathSequenceActive = false;
+        deathMessage = null;
+        yield return FadeDeathOverlay(1f, 0f, 1f);
+    }
+
+    private IEnumerator FadeDeathOverlay(float from, float to, float duration)
+    {
+        float elapsed = 0f;
+        deathFadeAlpha = from;
+        while (elapsed < duration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            deathFadeAlpha = Mathf.Lerp(from, to, Mathf.Clamp01(elapsed / duration));
+            yield return null;
+        }
+        deathFadeAlpha = to;
+    }
+
+    private void PrepareNextDay()
+    {
+        dayTwo = true;
+        dayOneThoughtShown = true;
+        dayTwoThoughtShown = true;
+        fireThoughtShown = true;
+        enteredRoom = true;
+        wasInsideRoom = true;
+        dayOneTaskPending = false;
+        thoughtQueue.Clear();
+        thoughtText = null;
+        thoughtRemaining = 0f;
+        RemoveTask();
+        noteOpen = false;
+        openNoteText = null;
+        if (dayTwoPaper != null) dayTwoPaper.SetActive(false);
+
+        if (tokenObject != null) Destroy(tokenObject);
+        tokenObject = null;
+        tokenHuntStarted = false;
+        timerActive = false;
+        timerRemaining = 0f;
+        timeExpired = false;
+        hasToken = false;
+        escaped = false;
+        if (exitGateRoot != null)
+            exitGateRoot.SetActive(exitGateInitiallyActive);
+        else
+            for (int i = 0; i < fallbackGateParts.Length; i++)
+                if (fallbackGateParts[i] != null)
+                    fallbackGateParts[i].SetActive(i < fallbackGateInitiallyActive.Length && fallbackGateInitiallyActive[i]);
+
+        RespawnOnBed();
+        PlayerInteraction.RebuildRegistry();
+        titleText = "Day " + currentDay;
+        titleRemaining = 4.2f;
+        startTimerAfterTitle = true;
+    }
+
+    private void RespawnOnBed()
+    {
+        GameObject bed = FindSceneObject("Bed Mattress");
+        if (player == null || bed == null) return;
+        Renderer bedRenderer = bed.GetComponent<Renderer>();
+        if (bedRenderer == null) bedRenderer = bed.GetComponentInChildren<Renderer>();
+        if (bedRenderer == null) return;
+
+        if (characterController != null) characterController.enabled = false;
+        player.position = new Vector3(bedRenderer.bounds.center.x, bedRenderer.bounds.max.y + 0.04f, bedRenderer.bounds.center.z);
+        player.rotation = Quaternion.Euler(0f, bed.transform.eulerAngles.y, 0f);
+        if (playerCamera != null) playerCamera.transform.localRotation = Quaternion.identity;
+    }
+
+    private void SetPlayerControlsEnabled(bool enabled)
+    {
+        if (playerInteraction == null && player != null) playerInteraction = player.GetComponent<PlayerInteraction>();
+        if (playerControls != null) playerControls.enabled = enabled;
+        if (playerInteraction != null) playerInteraction.enabled = enabled;
+        if (characterController != null) characterController.enabled = enabled;
+    }
+
+    private void CreateDeathGhost()
+    {
+        if (playerCamera == null) playerCamera = Camera.main;
+        GameObject prefab = Resources.Load<GameObject>("Ghost");
+        if (prefab == null || playerCamera == null)
+        {
+            Debug.Log(prefab == null ? "Resources/Ghost not found; showing the original fallback ghost." : "Player camera not found; showing the original fallback ghost.", this);
+            return;
+        }
+
+        deathGhost = Instantiate(prefab, playerCamera.transform, false);
+        deathGhost.name = "Death Ghost Scare";
+        deathGhost.SetActive(true);
+        deathGhost.transform.localPosition = Vector3.forward * 2f;
+        deathGhost.transform.localRotation = Quaternion.identity;
+        Collider[] colliders = deathGhost.GetComponentsInChildren<Collider>(true);
+        for (int i = 0; i < colliders.Length; i++) colliders[i].enabled = false;
+        Rigidbody[] bodies = deathGhost.GetComponentsInChildren<Rigidbody>(true);
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            bodies[i].isKinematic = true;
+            bodies[i].detectCollisions = false;
+        }
+
+        Renderer[] renderers = deathGhost.GetComponentsInChildren<Renderer>(true);
+        if (renderers.Length == 0)
+        {
+            Destroy(deathGhost);
+            deathGhost = null;
+            return;
+        }
+
+        Bounds bounds = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+        float distance = 2f;
+        float viewHeight = 2f * distance * Mathf.Tan(playerCamera.fieldOfView * 0.5f * Mathf.Deg2Rad);
+        float viewWidth = viewHeight * playerCamera.aspect;
+        float fitScale = Mathf.Max(viewWidth * 1.15f / Mathf.Max(bounds.size.x, 0.01f), viewHeight * 1.15f / Mathf.Max(bounds.size.y, 0.01f));
+        deathGhost.transform.localScale *= fitScale;
+        bounds = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++) bounds.Encapsulate(renderers[i].bounds);
+        Vector3 centerInCamera = playerCamera.transform.InverseTransformPoint(bounds.center);
+        deathGhost.transform.localPosition += new Vector3(-centerInCamera.x, -centerInCamera.y, distance - centerInCamera.z);
+    }
+
+    private void PlayDeathScream()
+    {
+        if (playerCamera == null) return;
+        if (deathScreamSource == null) deathScreamSource = playerCamera.gameObject.AddComponent<AudioSource>();
+        deathScreamSource.Stop();
+        deathScreamSource.clip = null;
+        deathScreamSource.loop = false;
+        deathScreamSource.spatialBlend = 0f;
+        deathScreamSource.volume = 1f;
+        AudioClip[] clips = Resources.LoadAll<AudioClip>("scream");
+        AudioClip clip = clips != null && clips.Length > 0 ? clips[0] : CreateFallbackDeathScream();
+        Debug.Log("Death scream playing: " + clip.name, this);
+        deathScreamSource.PlayOneShot(clip, 1f);
+    }
+
+    private static AudioClip CreateFallbackDeathScream()
+    {
+        const int sampleRate = 22050;
+        const float duration = 2f;
+        int count = Mathf.RoundToInt(sampleRate * duration);
+        float[] samples = new float[count];
+        float phase = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            float t = i / (float)sampleRate;
+            float envelope = Mathf.Sin(Mathf.PI * t / duration);
+            float frequency = 520f + 170f * Mathf.Sin(t * 2.1f) + 65f * Mathf.Sin(t * 4.7f);
+            phase += 2f * Mathf.PI * frequency / sampleRate;
+            samples[i] = (Mathf.Sin(phase) * 0.56f + Mathf.Sin(phase * 2.01f) * 0.25f + Mathf.Sin(phase * 4f) * 0.12f) * envelope * 0.8f;
+        }
+        AudioClip clip = AudioClip.Create("Original Death Scream Fallback", count, 1, sampleRate, false);
+        clip.SetData(samples, 0);
+        return clip;
+    }
+
     private void RestartCurrentScene()
     {
         Scene activeScene = SceneManager.GetActiveScene();
@@ -387,6 +638,21 @@ public sealed class GraveyardStory : MonoBehaviour
 
     private void UpdateTabCursor()
     {
+        if (deathSequenceActive || deathFadeAlpha > 0.01f || deathFinalScreen)
+        {
+            tabCursorActive = false;
+            if (deathFinalScreen)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+            else
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            return;
+        }
         Keyboard keyboard = Keyboard.current;
         bool tabHeld = keyboard != null && keyboard.tabKey.isPressed;
         bool blackoutActive = fireSequence != null && fireSequence.IsBlackoutSequenceActive;
@@ -418,9 +684,11 @@ public sealed class GraveyardStory : MonoBehaviour
 
     private void OnPlayerWoke()
     {
+        currentDay = 2;
         dayTwo = true;
         titleText = "Day 2";
         titleRemaining = 4.2f;
+        startTimerAfterTitle = false;
         if (fireTarget != null && dayTwoPaper == null)
         {
             Vector3 paperPosition = fireTarget.position + fireTarget.right * 0.72f + Vector3.up * 0.045f;
@@ -522,7 +790,11 @@ public sealed class GraveyardStory : MonoBehaviour
         {
             noteOpen = false;
             RestorePlayerMovement();
-            if (tokenNote) OnTokenNoteClosed.Invoke();
+            if (tokenNote)
+            {
+                OnTokenNoteClosed.Invoke();
+                if (dayTwoPaper != null) dayTwoPaper.SetActive(false);
+            }
             return;
         }
 
@@ -580,7 +852,12 @@ public sealed class GraveyardStory : MonoBehaviour
     private void OnGUI()
     {
         EnsureStyles();
-        if (tokenHuntStarted && !escaped) DrawCountdown();
+        if (deathSequenceActive || deathFinalScreen)
+        {
+            DrawDeathOverlay();
+            return;
+        }
+        if (timerActive && !escaped) DrawCountdown();
         if (escaped)
         {
             DrawEscapeScreen();
@@ -600,7 +877,11 @@ public sealed class GraveyardStory : MonoBehaviour
         }
         if (taskVisible && !noteOpen && (fireSequence == null || !fireSequence.IsBlackoutSequenceActive))
             DrawTaskTracker();
-        if (!noteOpen) return;
+        if (!noteOpen)
+        {
+            if (deathFadeAlpha > 0f) DrawDeathFade();
+            return;
+        }
 
         Color old = GUI.color;
         GUI.color = new Color(0f, 0f, 0f, 0.72f);
@@ -614,6 +895,83 @@ public sealed class GraveyardStory : MonoBehaviour
         GUI.color = old;
         GUI.Label(new Rect(note.x + 40f, note.y + 36f, width - 80f, height - 100f), openNoteText, noteStyle);
         GUI.Label(new Rect(note.x, note.yMax - 56f, width, 36f), "Press E to close", hintStyle);
+        if (deathFadeAlpha > 0f) DrawDeathFade();
+    }
+
+    private void DrawDeathOverlay()
+    {
+        if (deathGhostVisible)
+        {
+            Color old = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.42f);
+            GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+            GUI.color = old;
+            if (deathGhost == null) DrawFallbackGhost();
+            return;
+        }
+
+        DrawDeathFade();
+        if (string.IsNullOrEmpty(deathMessage)) return;
+        titleStyle.normal.textColor = new Color(0.68f, 0.012f, 0.035f, 1f);
+        if (deathFinalScreen)
+        {
+            GUI.Label(new Rect(Screen.width * 0.06f, Screen.height * 0.25f, Screen.width * 0.88f, Screen.height * 0.32f), deathMessage, titleStyle);
+            Rect restart = new Rect(Screen.width * 0.5f - 100f, Screen.height * 0.69f, 200f, 54f);
+            if (GUI.Button(restart, "Restart")) RestartCurrentScene();
+        }
+        else
+        {
+            GUI.Label(new Rect(0f, Screen.height * 0.37f, Screen.width, Screen.height * 0.22f), deathMessage, titleStyle);
+        }
+    }
+
+    private void DrawDeathFade()
+    {
+        Color old = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, Mathf.Clamp01(deathFadeAlpha));
+        GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+        GUI.color = old;
+    }
+
+    private void DrawFallbackGhost()
+    {
+        if (ghostEllipseTexture == null) ghostEllipseTexture = CreateGhostEllipseTexture();
+        float width = Screen.width;
+        float height = Screen.height;
+        Color old = GUI.color;
+        GUI.color = new Color(0.84f, 0.88f, 0.9f, 0.96f);
+        GUI.DrawTexture(new Rect(width * 0.18f, height * 0.37f, width * 0.64f, height * 0.98f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.16f, height * 0.04f, width * 0.68f, height * 0.76f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.2f, height * 0.82f, width * 0.24f, height * 0.3f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.39f, height * 0.84f, width * 0.22f, height * 0.3f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.57f, height * 0.82f, width * 0.24f, height * 0.3f), ghostEllipseTexture);
+        GUI.color = new Color(0.045f, 0.012f, 0.025f, 1f);
+        GUI.DrawTexture(new Rect(width * 0.33f, height * 0.31f, width * 0.14f, height * 0.19f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.53f, height * 0.31f, width * 0.14f, height * 0.19f), ghostEllipseTexture);
+        GUI.DrawTexture(new Rect(width * 0.455f, height * 0.49f, width * 0.09f, height * 0.12f), ghostEllipseTexture);
+        GUI.color = old;
+    }
+
+    private static Texture2D CreateGhostEllipseTexture()
+    {
+        const int size = 64;
+        Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false, true);
+        texture.name = "Runtime Ghost Ellipse";
+        texture.hideFlags = HideFlags.HideAndDontSave;
+        texture.wrapMode = TextureWrapMode.Clamp;
+        Color[] pixels = new Color[size * size];
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x + 0.5f) / (size * 0.5f) - 1f;
+                float dy = (y + 0.5f) / (size * 0.5f) - 1f;
+                float distance = Mathf.Sqrt(dx * dx + dy * dy);
+                float alpha = 1f - Mathf.SmoothStep(0.88f, 1f, distance);
+                pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+            }
+        texture.SetPixels(pixels);
+        texture.Apply(false, true);
+        return texture;
     }
 
     private void DrawCountdown()
