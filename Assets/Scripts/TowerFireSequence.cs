@@ -11,6 +11,9 @@ public sealed class TowerFireSequence : MonoBehaviour
     private Transform fireTarget;
     private ParticleSystem flames;
     private Light fireLight;
+    private GameObject fireInstance;
+    private GameObject sceneFire;
+    private GameObject sceneFogRoot;
     private AudioSource scream;
     private FirstPersonController playerControls;
     private PlayerInteraction playerInteraction;
@@ -36,6 +39,7 @@ public sealed class TowerFireSequence : MonoBehaviour
 
     private void Awake()
     {
+        HideSceneFogAtStart();
         GameObject player = GameObject.Find("Player");
         if (player != null)
         {
@@ -62,7 +66,16 @@ public sealed class TowerFireSequence : MonoBehaviour
         if (target != null)
         {
             fireTarget = target.transform;
-            CreateFireEffect(fireTarget);
+            sceneFire = FindSceneObject("MyFire");
+            if (sceneFire != null)
+                sceneFire.SetActive(false);
+            else
+            {
+                Debug.LogWarning("Scene object MyFire not found; using generated fire fallback.", this);
+                CreateFireEffect(fireTarget);
+            }
+            if (sceneFogRoot == null)
+                Debug.LogWarning("Scene object My Decorations/RedFog was not found.", this);
         }
     }
 
@@ -93,8 +106,15 @@ public sealed class TowerFireSequence : MonoBehaviour
         if (fireStarted || sequenceStarted || sequenceComplete) return;
         if (fireTarget == null) return;
         fireStarted = true;
-        if (flames != null) flames.Play(true);
-        if (fireLight != null) fireLight.enabled = true;
+        if (sceneFire != null)
+        {
+            sceneFire.SetActive(true);
+        }
+        else
+        {
+            if (flames != null) flames.Play(true);
+            if (fireLight != null) fireLight.enabled = true;
+        }
 
         if (scream == null)
         {
@@ -223,17 +243,17 @@ public sealed class TowerFireSequence : MonoBehaviour
         sequenceStarted = true;
         fireStarted = false;
         if (scream != null) scream.Stop();
-        if (flames != null) flames.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-        if (fireLight != null) fireLight.enabled = false;
         try
         {
             SetControlsEnabled(false);
             yield return Fade(0f, 1f, 0.65f);
+            RemoveFire();
             yield return new WaitForSeconds(5f);
 
             MovePlayerToBed();
             CloseRoomDoor();
             TurnRoomWallsBloodRed();
+            ApplyRedFog();
             yield return new WaitForSeconds(0.25f);
             yield return Fade(1f, 0f, 2.4f);
             sequenceComplete = true;
@@ -264,6 +284,132 @@ public sealed class TowerFireSequence : MonoBehaviour
         if (playerControls != null) playerControls.enabled = enabled;
         if (playerInteraction != null) playerInteraction.enabled = enabled;
         if (characterController != null) characterController.enabled = enabled;
+    }
+
+    private static GameObject FindSceneObject(string objectName)
+    {
+        Transform[] transforms = Object.FindObjectsByType<Transform>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        for (int i = 0; i < transforms.Length; i++)
+            if (transforms[i].name == objectName) return transforms[i].gameObject;
+        return null;
+    }
+
+    private void RemoveFire()
+    {
+        if (sceneFire != null) sceneFire.SetActive(false);
+        if (fireInstance != null) Destroy(fireInstance);
+        fireInstance = null;
+        if (flames != null) flames.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        if (fireLight != null) fireLight.enabled = false;
+        if (flames != null) Destroy(flames.transform.parent.gameObject);
+        flames = null;
+        fireLight = null;
+    }
+
+    private void ApplyRedFog()
+    {
+        RenderSettings.fog = true;
+        RenderSettings.fogColor = new Color(0.22f, 0.008f, 0.018f);
+        RenderSettings.fogMode = FogMode.Exponential;
+        RenderSettings.fogDensity = 0.012f;
+        if (sceneFogRoot != null)
+        {
+            Transform[] children = sceneFogRoot.GetComponentsInChildren<Transform>(true);
+            sceneFogRoot.SetActive(true);
+            for (int i = 0; i < children.Length; i++)
+                children[i].gameObject.SetActive(true);
+
+            PrepareFogHierarchy(sceneFogRoot);
+            ParticleSystem[] systems = sceneFogRoot.GetComponentsInChildren<ParticleSystem>(true);
+            int started = 0;
+            for (int i = 0; i < systems.Length; i++)
+            {
+                systems[i].Play(true);
+                started++;
+            }
+            Debug.Log("Started " + started + " RedFog particle systems.", sceneFogRoot);
+            return;
+        }
+        Debug.LogWarning("My Decorations/RedFog is missing; no red fog object can be started.", this);
+    }
+
+    private void HideSceneFogAtStart()
+    {
+        GameObject decorations = FindSceneObject("My Decorations");
+        if (decorations == null)
+        {
+            sceneFogRoot = null;
+            return;
+        }
+
+        sceneFogRoot = null;
+        for (int i = 0; i < decorations.transform.childCount; i++)
+        {
+            Transform child = decorations.transform.GetChild(i);
+            if (child.name == "RedFog" || child.name == "Red Fog")
+            {
+                sceneFogRoot = child.gameObject;
+                break;
+            }
+        }
+        if (sceneFogRoot == null) return;
+
+        PrepareFogHierarchy(sceneFogRoot);
+        sceneFogRoot.SetActive(false);
+    }
+
+    private static void PrepareFogHierarchy(GameObject root)
+    {
+        ParticleSystem[] systems = root.GetComponentsInChildren<ParticleSystem>(true);
+        for (int i = 0; i < systems.Length; i++)
+        {
+            systems[i].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            systems[i].Clear(true);
+        }
+
+        ParticleSystemRenderer[] renderers = root.GetComponentsInChildren<ParticleSystemRenderer>(true);
+        Shader shader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (shader == null)
+        {
+            Debug.LogError("URP Particles/Unlit shader was not found; fog particle materials could not be repaired.", root);
+            return;
+        }
+
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            ParticleSystemRenderer particleRenderer = renderers[i];
+            Material[] materials = particleRenderer.sharedMaterials;
+            for (int m = 0; m < materials.Length; m++)
+                materials[m] = MakeSoftRedFogMaterial(materials[m], shader);
+            particleRenderer.sharedMaterials = materials;
+            if (particleRenderer.trailMaterial != null)
+                particleRenderer.trailMaterial = MakeSoftRedFogMaterial(particleRenderer.trailMaterial, shader);
+        }
+    }
+
+    private static Material MakeSoftRedFogMaterial(Material source, Shader shader)
+    {
+        Material material = source != null ? new Material(source) : new Material(shader);
+        Texture texture = null;
+        if (source != null)
+        {
+            if (source.HasProperty("_BaseMap")) texture = source.GetTexture("_BaseMap");
+            if (texture == null && source.HasProperty("_MainTex")) texture = source.GetTexture("_MainTex");
+        }
+        material.shader = shader;
+        if (texture != null && material.HasProperty("_BaseMap")) material.SetTexture("_BaseMap", texture);
+        if (texture != null && material.HasProperty("_MainTex")) material.SetTexture("_MainTex", texture);
+        Color fogColor = new Color(0.24f, 0.008f, 0.022f, 0.2f);
+        if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", fogColor);
+        if (material.HasProperty("_Color")) material.SetColor("_Color", fogColor);
+        if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
+        if (material.HasProperty("_Blend")) material.SetFloat("_Blend", 0f);
+        if (material.HasProperty("_SrcBlend")) material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        if (material.HasProperty("_DstBlend")) material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        if (material.HasProperty("_ZWrite")) material.SetFloat("_ZWrite", 0f);
+        material.SetOverrideTag("RenderType", "Transparent");
+        material.renderQueue = 3000;
+        return material;
     }
 
     private void MovePlayerToBed()

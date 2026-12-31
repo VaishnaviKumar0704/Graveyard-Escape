@@ -395,17 +395,17 @@ public static class BuildRoomEditor
     private static void BuildBed(Transform parent, Material wood, Material trim, Material fabric, Material metal)
     {
         Vector3 center = new Vector3(-4.45f, 0f, 3.25f);
-        MakeCube(parent, "Bed Frame", center + new Vector3(0f, 0.28f, 0f), new Vector3(2.25f, 0.32f, 3.1f), wood);
-        MakeCube(parent, "Bed Mattress", center + new Vector3(0f, 0.52f, 0f), new Vector3(2.12f, 0.22f, 2.96f), fabric);
-        MakeCube(parent, "Worn Blanket", center + new Vector3(0f, 0.66f, -0.48f), new Vector3(2.14f, 0.08f, 1.78f), fabric);
-        MakeCube(parent, "Bed Headboard", center + new Vector3(0f, 0.86f, 1.58f), new Vector3(2.3f, 1.12f, 0.16f), trim);
-        MakeCube(parent, "Bed Pillow", center + new Vector3(0f, 0.68f, 1.18f), new Vector3(1.2f, 0.2f, 0.55f), fabric);
+        MakeCube(parent, "Bed Frame", center + new Vector3(0f, 0.61f, 0f), new Vector3(2.25f, 0.32f, 3.1f), wood);
+        MakeCube(parent, "Bed Mattress", center + new Vector3(0f, 0.85f, 0f), new Vector3(2.12f, 0.22f, 2.96f), fabric);
+        MakeCube(parent, "Worn Blanket", center + new Vector3(0f, 0.99f, -0.48f), new Vector3(2.14f, 0.08f, 1.78f), fabric);
+        MakeCube(parent, "Bed Headboard", center + new Vector3(0f, 1.19f, 1.58f), new Vector3(2.3f, 1.12f, 0.16f), trim);
+        MakeCube(parent, "Bed Pillow", center + new Vector3(0f, 1.01f, 1.18f), new Vector3(1.2f, 0.2f, 0.55f), fabric);
         for (int x = -1; x <= 1; x += 2)
         {
             for (int z = -1; z <= 1; z += 2)
             {
-                MakeCube(parent, "Bed Leg", center + new Vector3(x * 0.98f, 0.13f, z * 1.34f), new Vector3(0.18f, 0.28f, 0.18f), wood);
-                MakeCube(parent, "Bed Foot Cap", center + new Vector3(x * 0.98f, 0.07f, z * 1.34f), new Vector3(0.19f, 0.06f, 0.19f), metal);
+                MakeCube(parent, "Bed Leg", center + new Vector3(x * 0.98f, 0.23f, z * 1.34f), new Vector3(0.18f, 0.46f, 0.18f), wood);
+                MakeCube(parent, "Bed Foot Cap", center + new Vector3(x * 0.98f, 0.03f, z * 1.34f), new Vector3(0.19f, 0.06f, 0.19f), metal);
             }
         }
     }
