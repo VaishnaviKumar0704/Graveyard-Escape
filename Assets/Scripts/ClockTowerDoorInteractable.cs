@@ -13,6 +13,9 @@ public sealed class ClockTowerDoorInteractable : MonoBehaviour, IPlayerInteracta
     public bool CanInteract => !isOpen;
     public Vector3 InteractionPoint => transform.TransformPoint(new Vector3(0.72f, 1.4f, 0f));
 
+    private void OnEnable() => PlayerInteraction.Register(this);
+    private void OnDisable() => PlayerInteraction.Unregister(this);
+
     private void Awake()
     {
         closedRotation = transform.localRotation;

@@ -12,6 +12,9 @@ public sealed class TowerButtonInteractable : MonoBehaviour, IPlayerInteractable
     public bool CanInteract => !pressed && door != null && door.IsOpen;
     public Vector3 InteractionPoint => transform.position;
 
+    private void OnEnable() => PlayerInteraction.Register(this);
+    private void OnDisable() => PlayerInteraction.Unregister(this);
+
     public void Interact()
     {
         if (!CanInteract) return;

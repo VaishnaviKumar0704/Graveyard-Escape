@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -5,6 +6,7 @@ public sealed class PlayerInteraction : MonoBehaviour
 {
     private const float Range = 3f;
     private const float AimAngle = 15f;
+    private static readonly List<IPlayerInteractable> interactables = new List<IPlayerInteractable>();
     private Camera playerCamera;
     private IPlayerInteractable currentTarget;
     private GUIStyle promptStyle;
@@ -12,6 +14,27 @@ public sealed class PlayerInteraction : MonoBehaviour
     private void Awake()
     {
         playerCamera = Camera.main;
+        RebuildRegistry();
+    }
+
+    public static void Register(IPlayerInteractable interactable)
+    {
+        if (interactable != null && !interactables.Contains(interactable))
+            interactables.Add(interactable);
+    }
+
+    public static void Unregister(IPlayerInteractable interactable)
+    {
+        interactables.Remove(interactable);
+    }
+
+    public static void RebuildRegistry()
+    {
+        interactables.Clear();
+        MonoBehaviour[] behaviours = Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None);
+        for (int i = 0; i < behaviours.Length; i++)
+            if (behaviours[i] is IPlayerInteractable interactable)
+                Register(interactable);
     }
 
     private void LateUpdate()
@@ -31,16 +54,21 @@ public sealed class PlayerInteraction : MonoBehaviour
     private IPlayerInteractable FindTarget()
     {
         if (playerCamera == null) return null;
-        MonoBehaviour[] behaviours = Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None);
         IPlayerInteractable best = null;
         float bestScore = float.MaxValue;
         Vector3 origin = playerCamera.transform.position;
         Vector3 forward = playerCamera.transform.forward;
 
-        for (int i = 0; i < behaviours.Length; i++)
+        for (int i = interactables.Count - 1; i >= 0; i--)
         {
-            IPlayerInteractable candidate = behaviours[i] as IPlayerInteractable;
-            if (candidate == null || !candidate.CanInteract) continue;
+            IPlayerInteractable candidate = interactables[i];
+            MonoBehaviour behaviour = candidate as MonoBehaviour;
+            if (behaviour == null || !behaviour.isActiveAndEnabled)
+            {
+                interactables.RemoveAt(i);
+                continue;
+            }
+            if (!candidate.CanInteract) continue;
             Vector3 offset = candidate.InteractionPoint - origin;
             float distance = offset.magnitude;
             if (distance > Range || distance < 0.001f) continue;
@@ -66,13 +94,11 @@ public sealed class PlayerInteraction : MonoBehaviour
 
         if (promptStyle == null)
         {
-            promptStyle = new GUIStyle(GUI.skin.label)
-            {
-                alignment = TextAnchor.MiddleCenter,
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                normal = { textColor = Color.white }
-            };
+            promptStyle = new GUIStyle(GUI.skin.label);
+            promptStyle.alignment = TextAnchor.MiddleCenter;
+            promptStyle.fontSize = 18;
+            promptStyle.fontStyle = FontStyle.Bold;
+            promptStyle.normal.textColor = Color.white;
         }
         const float width = 260f;
         const float height = 38f;

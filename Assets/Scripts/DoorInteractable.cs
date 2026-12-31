@@ -12,6 +12,9 @@ public class DoorInteractable : MonoBehaviour, IPlayerInteractable
     public bool CanInteract => true;
     public Vector3 InteractionPoint => transform.TransformPoint(new Vector3(0.78f, 1.3f, 0f));
 
+    private void OnEnable() => PlayerInteraction.Register(this);
+    private void OnDisable() => PlayerInteraction.Unregister(this);
+
     private void Awake()
     {
         closedRotation = transform.localRotation;
@@ -23,6 +26,11 @@ public class DoorInteractable : MonoBehaviour, IPlayerInteractable
     {
         isOpen = !isOpen;
         if (isOpen) SetDoorColliders(false);
+    }
+
+    public void CloseDoor()
+    {
+        isOpen = false;
     }
 
     private void LateUpdate()
