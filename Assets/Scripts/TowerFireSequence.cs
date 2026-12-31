@@ -44,6 +44,9 @@ public sealed class TowerFireSequence : MonoBehaviour
             playerInteraction = player.GetComponent<PlayerInteraction>();
             if (playerInteraction == null) playerInteraction = player.AddComponent<PlayerInteraction>();
             characterController = player.GetComponent<CharacterController>();
+            // A play session always starts with normal movement available. The sequence
+            // below temporarily disables these components only while the faint plays.
+            SetControlsEnabled(true);
         }
 
         GameObject target = GameObject.Find("BurningThing");
@@ -96,8 +99,9 @@ public sealed class TowerFireSequence : MonoBehaviour
         if (scream == null)
         {
             scream = fireTarget.gameObject.AddComponent<AudioSource>();
-            scream.clip = Resources.Load<AudioClip>("scream");
-            if (scream.clip == null) scream.clip = MakePlaceholderScream();
+            AudioClip[] clips = Resources.LoadAll<AudioClip>("scream");
+            scream.clip = clips != null && clips.Length > 0 ? clips[0] : MakePlaceholderScream();
+            Debug.Log("Tower fire scream playing: " + scream.clip.name, this);
             scream.playOnAwake = false;
             scream.loop = true;
             scream.spatialBlend = 1f;
@@ -115,6 +119,7 @@ public sealed class TowerFireSequence : MonoBehaviour
         GameObject effect = new GameObject("Tower Sequence Fire Effect");
         effect.transform.SetParent(target, false);
         effect.transform.localPosition = new Vector3(0f, 0.25f, 0f);
+        effect.transform.localScale = Vector3.one * 2.5f;
         effect.SetActive(false);
 
         GameObject flameObject = new GameObject("Flames");
@@ -125,18 +130,18 @@ public sealed class TowerFireSequence : MonoBehaviour
         main.duration = 1f;
         main.startLifetime = new ParticleSystem.MinMaxCurve(1.0f, 1.8f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(1.6f, 3.2f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.8f, 1.45f);
-        main.startColor = new ParticleSystem.MinMaxGradient(new Color(1f, 0.16f, 0.015f), new Color(1f, 0.78f, 0.12f));
+        main.startSize = new ParticleSystem.MinMaxCurve(1.5f, 2.8f);
+        main.startColor = new ParticleSystem.MinMaxGradient(new Color(0.72f, 0.025f, 0.008f), new Color(1f, 0.42f, 0.025f));
         main.gravityModifier = -0.18f;
         main.maxParticles = 180;
         main.simulationSpace = ParticleSystemSimulationSpace.Local;
 
         ParticleSystem.EmissionModule emission = flames.emission;
-        emission.rateOverTime = 52f;
+        emission.rateOverTime = 100f;
         ParticleSystem.ShapeModule shape = flames.shape;
         shape.shapeType = ParticleSystemShapeType.Cone;
         shape.angle = 13f;
-        shape.radius = 0.7f;
+        shape.radius = 1.25f;
         ParticleSystemRenderer renderer = flameObject.GetComponent<ParticleSystemRenderer>();
         renderer.renderMode = ParticleSystemRenderMode.Billboard;
         renderer.sharedMaterial = CreateFlameMaterial();
@@ -146,9 +151,9 @@ public sealed class TowerFireSequence : MonoBehaviour
         lightObject.transform.localPosition = new Vector3(0f, 1.8f, 0f);
         fireLight = lightObject.AddComponent<Light>();
         fireLight.type = LightType.Point;
-        fireLight.color = new Color(1f, 0.24f, 0.045f);
-        fireLight.intensity = 5.2f;
-        fireLight.range = 24f;
+        fireLight.color = new Color(1f, 0.19f, 0.025f);
+        fireLight.intensity = 8.5f;
+        fireLight.range = 36f;
         fireLight.shadows = LightShadows.None;
         fireLight.enabled = false;
 
@@ -220,18 +225,24 @@ public sealed class TowerFireSequence : MonoBehaviour
         if (scream != null) scream.Stop();
         if (flames != null) flames.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
         if (fireLight != null) fireLight.enabled = false;
-        SetControlsEnabled(false);
+        try
+        {
+            SetControlsEnabled(false);
+            yield return Fade(0f, 1f, 0.65f);
+            yield return new WaitForSeconds(5f);
 
-        yield return Fade(0f, 1f, 0.65f);
-        yield return new WaitForSeconds(5f);
-
-        MovePlayerToBed();
-        CloseRoomDoor();
-        TurnRoomWallsBloodRed();
-        yield return new WaitForSeconds(0.25f);
-        yield return Fade(1f, 0f, 2.4f);
-        SetControlsEnabled(true);
-        sequenceComplete = true;
+            MovePlayerToBed();
+            CloseRoomDoor();
+            TurnRoomWallsBloodRed();
+            yield return new WaitForSeconds(0.25f);
+            yield return Fade(1f, 0f, 2.4f);
+            sequenceComplete = true;
+        }
+        finally
+        {
+            fadeAlpha = 0f;
+            SetControlsEnabled(true);
+        }
     }
 
     private IEnumerator Fade(float from, float to, float duration)
