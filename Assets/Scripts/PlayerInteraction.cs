@@ -69,11 +69,18 @@ public sealed class PlayerInteraction : MonoBehaviour
                 continue;
             }
             if (!candidate.CanInteract) continue;
-            Vector3 offset = candidate.InteractionPoint - origin;
+            bool proximityTarget = candidate is EscapeCarStoryInteractable;
+            bool boundsTarget = proximityTarget || candidate is ExitGateStoryInteractable;
+            Vector3 targetPoint = candidate is EscapeCarStoryInteractable carTarget
+                ? carTarget.ClosestInteractionPoint(origin)
+                : candidate is ExitGateStoryInteractable gateTarget
+                    ? gateTarget.ClosestInteractionPoint(origin)
+                    : candidate.InteractionPoint;
+            Vector3 offset = targetPoint - origin;
             float distance = offset.magnitude;
-            if (distance > Range || distance < 0.001f) continue;
-            float angle = Vector3.Angle(forward, offset / distance);
-            if (angle > AimAngle) continue;
+            if (distance > Range || (!boundsTarget && distance < 0.001f)) continue;
+            float angle = distance < 0.001f ? 0f : Vector3.Angle(forward, offset / distance);
+            if (!proximityTarget && angle > AimAngle) continue;
             float score = angle + distance * 0.025f;
             if (score < bestScore)
             {

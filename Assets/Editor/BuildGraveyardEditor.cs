@@ -86,8 +86,7 @@ public static class BuildGraveyardEditor
         BuildPaths(yard, path);
         BuildOuterBoundaryColliders(yard);
         BuildTower(yard, towerMat, clock, dark);
-        List<BoxCollider> exitGateColliders = BuildExitGate(yard, iron);
-        BuildCombinedPathBorders(yard, iron, exitGateColliders);
+        BuildCombinedPathBorders(yard, iron);
         MakeEmpty(yard, "FireSpot", new MapPoint(-3.9f, 15.5f));
         MakeEmpty(yard, "TokenSpot", new MapPoint(-44.8f, -6f));
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
@@ -374,7 +373,7 @@ public static class BuildGraveyardEditor
         AssetDatabase.CreateFolder(parent, leaf);
     }
 
-    private static void BuildCombinedPathBorders(Transform parent, Material material, List<BoxCollider> endpointColliders)
+    private static void BuildCombinedPathBorders(Transform parent, Material material)
     {
         List<PathRectangle> rectangles = new List<PathRectangle>();
         List<float> uCuts = new List<float>();
@@ -422,7 +421,7 @@ public static class BuildGraveyardEditor
         outline = LeaveDoorwayOpen(outline);
         outline = LeaveExitGateSpanToGate(outline);
 
-        List<BoxCollider> colliders = new List<BoxCollider>(endpointColliders);
+        List<BoxCollider> colliders = new List<BoxCollider>();
         for (int i = 0; i < outline.Count; i++)
         {
             BoxCollider border = CreatePathBorder(parent, outline[i], material);
@@ -580,23 +579,6 @@ public static class BuildGraveyardEditor
         boundary.isStatic = true;
         BoxCollider collider = boundary.AddComponent<BoxCollider>();
         collider.size = alongU ? new Vector3(length, 3f, 0.25f) : new Vector3(0.25f, 3f, length);
-    }
-
-    private static List<BoxCollider> BuildExitGate(Transform parent, Material iron)
-    {
-        List<BoxCollider> gateColliders = new List<BoxCollider>();
-        Vector3 center = ToWorld(new MapPoint(-28.7f, 43.4f));
-        for (int side = 0; side < 2; side++)
-        {
-            float x = (side == 0 ? -1f : 1f) * 1f;
-            GameObject leaf = Make(parent, "Exit Gate Closed Leaf " + (side == 0 ? "Left" : "Right"), PrimitiveType.Cube,
-                center + new Vector3(x, 1.35f, 0), new Vector3(2f, 2.7f, 0.18f), iron, true);
-            if (leaf != null) gateColliders.Add(leaf.GetComponent<BoxCollider>());
-            for (int i = 0; i < 5; i++)
-                Make(parent, "Exit Gate Bar", PrimitiveType.Cube, center + new Vector3(x - 0.8f + i * 0.4f, 1.35f, -0.11f), new Vector3(0.07f, 2.6f, 0.08f), iron, false);
-        }
-        Make(parent, "Exit Gate Latch", PrimitiveType.Cube, center + new Vector3(0, 1.4f, -0.15f), new Vector3(0.15f, 0.45f, 0.12f), iron, false);
-        return gateColliders;
     }
 
     private static void BuildTower(Transform parent, Material stone, Material clock, Material dark)
