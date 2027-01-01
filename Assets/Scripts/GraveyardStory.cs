@@ -4,6 +4,8 @@ using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+using UnityEngine.Video;
 
 public sealed class GraveyardStory : MonoBehaviour
 {
@@ -34,6 +36,21 @@ public sealed class GraveyardStory : MonoBehaviour
     private bool[] fallbackGateInitiallyActive = new bool[0];
     private GameObject deathGhost;
     private AudioSource deathScreamSource;
+    private VideoPlayer jumpScareVideo;
+    private VideoPlayer escapeVideo;
+    private AudioSource jumpScareVideoAudio;
+    private AudioSource escapeVideoAudio;
+    private Canvas videoCanvas;
+    private RawImage videoOverlay;
+    private RenderTexture jumpScareTexture;
+    private RenderTexture escapeTexture;
+    private readonly List<Transform> gateHinges = new List<Transform>();
+    private readonly List<Quaternion> gateClosedRotations = new List<Quaternion>();
+    private readonly List<Collider> routeDisabledColliders = new List<Collider>();
+    private readonly Dictionary<Collider, bool> routeColliderOriginalStates = new Dictionary<Collider, bool>();
+    private GameObject escapeCar;
+    private GameObject escapeRoute;
+    private Coroutine gateOpeningRoutine;
     private Texture2D ghostEllipseTexture;
     private bool wakeListenerBound;
     private bool buttonListenerBound;
@@ -47,6 +64,8 @@ public sealed class GraveyardStory : MonoBehaviour
     private bool deathSequenceActive;
     private bool deathFinalScreen;
     private bool deathGhostVisible;
+    private bool videoOverlayActive;
+    private bool gateOpen;
     private bool startTimerAfterTitle;
     private bool dayTwo;
     private bool noteOpen;
@@ -85,6 +104,10 @@ public sealed class GraveyardStory : MonoBehaviour
     private GUIStyle hintStyle;
     private GUIStyle timerStyle;
     private Font bloodFont;
+    private readonly HashSet<VideoPlayer> failedVideos = new HashSet<VideoPlayer>();
+    private readonly HashSet<VideoPlayer> finishedVideos = new HashSet<VideoPlayer>();
+    private readonly HashSet<VideoPlayer> renderedFrames = new HashSet<VideoPlayer>();
+    private Bounds escapeRouteBounds;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void InstallAtPlayStart()
@@ -123,9 +146,15 @@ public sealed class GraveyardStory : MonoBehaviour
         if (bloodFont == null && fonts.Length > 0) bloodFont = fonts[0];
         if (bloodFont == null) Debug.LogWarning("Resources/BloodFont not found; using the built-in handwritten-style fallback.", this);
 
+        CreateVideoOverlay();
+        PrepareVideo("JumpScare/Scary", out jumpScareVideo, out jumpScareVideoAudio, out jumpScareTexture);
+        PrepareVideo("Escape/Escape", out escapeVideo, out escapeVideoAudio, out escapeTexture);
+
         OnTokenNoteClosed.AddListener(StartTokenHunt);
         TimeExpired.AddListener(BeginDeathSequence);
         SetupExitGateInteraction();
+        SetupGateHinges();
+        SetupEscapeCarInteraction();
 
         GameObject desk = GameObject.Find("Worn Desk Top");
         if (desk != null)
@@ -152,6 +181,10 @@ public sealed class GraveyardStory : MonoBehaviour
         TimeExpired.RemoveListener(BeginDeathSequence);
         OnTokenNoteClosed.RemoveListener(StartTokenHunt);
         if (deathScreamSource != null) Destroy(deathScreamSource);
+        if (jumpScareVideo != null) jumpScareVideo.Stop();
+        if (escapeVideo != null) escapeVideo.Stop();
+        if (jumpScareTexture != null) { jumpScareTexture.Release(); Destroy(jumpScareTexture); }
+        if (escapeTexture != null) { escapeTexture.Release(); Destroy(escapeTexture); }
         if (ghostEllipseTexture != null) Destroy(ghostEllipseTexture);
     }
 
@@ -385,7 +418,159 @@ public sealed class GraveyardStory : MonoBehaviour
         exitGateInteractionObject.AddComponent<ExitGateStoryInteractable>().Configure(this);
     }
 
-    internal bool CanInteractWithExitGate => !escaped;
+    private void SetupGateHinges()
+    {
+        AddGateHinge(FindSceneObject("Fence_Gate_1_L"), "Left");
+        AddGateHinge(FindSceneObject("Fence_Gate_1_R"), "Right");
+    }
+
+    private void AddGateHinge(GameObject leafObject, string side)
+    {
+        if (leafObject == null) return;
+        Transform leaf = leafObject.transform;
+        Transform originalParent = leaf.parent;
+        GameObject hingeObject = new GameObject("Runtime Exit Gate Hinge " + side);
+        Transform hinge = hingeObject.transform;
+        hinge.SetParent(originalParent, true);
+        hinge.position = leaf.position;
+        hinge.rotation = leaf.rotation;
+        leaf.SetParent(hinge, true);
+        gateHinges.Add(hinge);
+        gateClosedRotations.Add(hinge.localRotation);
+    }
+
+    private IEnumerator SwingGateOpen()
+    {
+        const float duration = 1.15f;
+        float elapsed = 0f;
+        while (elapsed < duration)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(elapsed / duration));
+            for (int i = 0; i < gateHinges.Count; i++)
+            {
+                float direction = i == 0 ? -1f : 1f;
+                gateHinges[i].localRotation = gateClosedRotations[i] * Quaternion.Euler(0f, direction * 105f * t, 0f);
+            }
+            yield return null;
+        }
+        gateOpeningRoutine = null;
+    }
+
+    private void ResetGateState()
+    {
+        gateOpen = false;
+        if (gateOpeningRoutine != null)
+        {
+            StopCoroutine(gateOpeningRoutine);
+            gateOpeningRoutine = null;
+        }
+        for (int i = 0; i < gateHinges.Count; i++)
+            if (gateHinges[i] != null) gateHinges[i].localRotation = gateClosedRotations[i];
+        if (exitGateRoot != null) exitGateRoot.SetActive(exitGateInitiallyActive);
+        else
+            for (int i = 0; i < fallbackGateParts.Length; i++)
+                if (fallbackGateParts[i] != null)
+                    fallbackGateParts[i].SetActive(i < fallbackGateInitiallyActive.Length && fallbackGateInitiallyActive[i]);
+        foreach (KeyValuePair<Collider, bool> pair in routeColliderOriginalStates)
+            if (pair.Key != null) pair.Key.enabled = pair.Value;
+        routeDisabledColliders.Clear();
+        routeColliderOriginalStates.Clear();
+        if (escapeRoute != null) escapeRoute.SetActive(false);
+    }
+
+    private void SetupEscapeCarInteraction()
+    {
+        escapeCar = FindSceneObject("EscapeCar");
+        if (escapeCar == null)
+        {
+            Debug.LogWarning("EscapeCar was not found in this scene; the car interaction and route could not be created.", this);
+            return;
+        }
+
+        EscapeCarStoryInteractable interactable = escapeCar.GetComponent<EscapeCarStoryInteractable>();
+        if (interactable == null) interactable = escapeCar.AddComponent<EscapeCarStoryInteractable>();
+        Renderer[] carRenderers = escapeCar.GetComponentsInChildren<Renderer>();
+        bool hasCarBounds = carRenderers.Length > 0;
+        Bounds carBounds = hasCarBounds ? carRenderers[0].bounds : new Bounds(escapeCar.transform.position, Vector3.zero);
+        for (int i = 1; i < carRenderers.Length; i++) carBounds.Encapsulate(carRenderers[i].bounds);
+        Vector3 interactionPoint = hasCarBounds ? carBounds.center : escapeCar.transform.position;
+        interactable.Configure(this, interactionPoint);
+        BuildEscapeRoute(interactionPoint, hasCarBounds ? carBounds.min.y : escapeCar.transform.position.y);
+    }
+
+    private void BuildEscapeRoute(Vector3 carPoint, float carGroundY)
+    {
+        if (exitGateInteractionObject == null) return;
+        Vector3 start = exitGateInteractionObject.transform.position;
+        start.y = carGroundY;
+        Vector3 delta = carPoint - start;
+        delta.y = 0f;
+        float distance = delta.magnitude;
+        if (distance < 1f) return;
+        Vector3 forward = delta / distance;
+        escapeRouteBounds = new Bounds(start, Vector3.zero);
+        escapeRouteBounds.Encapsulate(carPoint);
+        escapeRouteBounds.Expand(new Vector3(7f, 4f, 7f));
+        Vector3 center = start + forward * (distance * 0.5f);
+        center.y = carGroundY - 0.18f;
+        Quaternion rotation = Quaternion.LookRotation(forward, Vector3.up);
+        escapeRoute = new GameObject("Runtime Escape Route");
+        escapeRoute.transform.SetParent(transform, false);
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        ground.name = "Escape Route Ground";
+        ground.transform.SetParent(escapeRoute.transform, true);
+        ground.transform.SetPositionAndRotation(center, rotation);
+        ground.transform.localScale = new Vector3(5.5f, 0.36f, distance + 3f);
+        ApplyRouteMaterial(ground, new Color(0.19f, 0.20f, 0.19f));
+        AddRouteBarrier(escapeRoute.transform, center, rotation, -2.9f, distance + 3f, "Left");
+        AddRouteBarrier(escapeRoute.transform, center, rotation, 2.9f, distance + 3f, "Right");
+        escapeRoute.SetActive(false);
+    }
+
+    private static void ApplyRouteMaterial(GameObject item, Color color)
+    {
+        Renderer renderer = item.GetComponent<Renderer>();
+        if (renderer == null) return;
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null) shader = Shader.Find("Standard");
+        Material material = new Material(shader) { name = "Runtime Escape Route Material", color = color };
+        renderer.sharedMaterial = material;
+    }
+
+    private static void AddRouteBarrier(Transform parent, Vector3 center, Quaternion rotation,
+        float side, float length, string name)
+    {
+        GameObject barrier = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        barrier.name = "Escape Route Safety Barrier " + name;
+        barrier.transform.SetParent(parent, true);
+        Vector3 sideways = rotation * Vector3.right;
+        barrier.transform.SetPositionAndRotation(center + sideways * side + Vector3.up * 0.95f, rotation);
+        barrier.transform.localScale = new Vector3(0.25f, 1.9f, length);
+        ApplyRouteMaterial(barrier, new Color(0.12f, 0.13f, 0.13f));
+    }
+
+    private void DisableRouteObstructions()
+    {
+        if (escapeRoute == null) return;
+        Collider[] colliders = Object.FindObjectsByType<Collider>(FindObjectsSortMode.None);
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            Collider collider = colliders[i];
+            if (collider == null || collider.transform.IsChildOf(escapeRoute.transform)) continue;
+            string name = collider.gameObject.name;
+            if (name.IndexOf("Boundary", System.StringComparison.OrdinalIgnoreCase) < 0 &&
+                name.IndexOf("Gate", System.StringComparison.OrdinalIgnoreCase) < 0) continue;
+            if (!collider.bounds.Intersects(escapeRouteBounds)) continue;
+            routeColliderOriginalStates[collider] = collider.enabled;
+            collider.enabled = false;
+            routeDisabledColliders.Add(collider);
+        }
+    }
+
+    internal bool CanInteractWithExitGate => !escaped && !gateOpen;
+
+    internal bool CanInteractWithEscapeCar => gateOpen && !escaped && !deathSequenceActive;
 
     internal void InteractWithExitGate()
     {
@@ -398,18 +583,39 @@ public sealed class GraveyardStory : MonoBehaviour
             return;
         }
 
+        gateOpen = true;
+        timerActive = false;
+        RemoveTask();
+        if (exitGateRoot == null)
+            for (int i = 0; i < fallbackGateParts.Length; i++)
+                if (fallbackGateParts[i] != null) fallbackGateParts[i].SetActive(false);
+        DisableRouteObstructions();
+        if (escapeRoute != null) escapeRoute.SetActive(true);
+        if (gateOpeningRoutine != null) StopCoroutine(gateOpeningRoutine);
+        gateOpeningRoutine = StartCoroutine(SwingGateOpen());
+        ShowTask("Get to the car.");
+    }
+
+    internal void InteractWithEscapeCar()
+    {
+        if (!CanInteractWithEscapeCar) return;
         escaped = true;
         timerActive = false;
         RemoveTask();
-        if (exitGateRoot != null) exitGateRoot.SetActive(false);
-        else
-            for (int i = 0; i < fallbackGateParts.Length; i++)
-                if (fallbackGateParts[i] != null) fallbackGateParts[i].SetActive(false);
-
-        if (playerControls != null) playerControls.enabled = false;
-        if (characterController != null) characterController.enabled = false;
+        SetPlayerControlsEnabled(false);
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+        if (escapeVideo != null)
+        {
+            videoOverlayActive = true;
+            StartCoroutine(PlayEscapeVideo());
+        }
+    }
+
+    private IEnumerator PlayEscapeVideo()
+    {
+        yield return PlayPreparedVideo(escapeVideo, escapeVideoAudio);
+        videoOverlayActive = false;
     }
 
     private void ExpireTokenHunt()
@@ -417,6 +623,7 @@ public sealed class GraveyardStory : MonoBehaviour
         if (!timerActive) return;
         timerActive = false;
         timeExpired = true;
+        SetPlayerControlsEnabled(false);
         if (!hasToken && tokenObject != null) tokenObject.SetActive(false);
         TimeExpired.Invoke();
     }
@@ -446,11 +653,18 @@ public sealed class GraveyardStory : MonoBehaviour
         Cursor.lockState = CursorLockMode.Locked;
         Cursor.visible = false;
 
-        CreateDeathGhost();
-        PlayDeathScream();
-        yield return new WaitForSecondsRealtime(2f);
-        if (deathScreamSource != null) deathScreamSource.Stop();
-        if (deathGhost != null) Destroy(deathGhost);
+        videoOverlayActive = true;
+        yield return PlayPreparedVideo(jumpScareVideo, jumpScareVideoAudio);
+        bool usedVideo = jumpScareVideo != null && finishedVideos.Contains(jumpScareVideo);
+        videoOverlayActive = false;
+        if (!usedVideo)
+        {
+            CreateDeathGhost();
+            PlayDeathScream();
+            yield return new WaitForSecondsRealtime(2f);
+            if (deathScreamSource != null) deathScreamSource.Stop();
+            if (deathGhost != null) Destroy(deathGhost);
+        }
         deathGhost = null;
         deathGhostVisible = false;
 
@@ -513,12 +727,7 @@ public sealed class GraveyardStory : MonoBehaviour
         timeExpired = false;
         hasToken = false;
         escaped = false;
-        if (exitGateRoot != null)
-            exitGateRoot.SetActive(exitGateInitiallyActive);
-        else
-            for (int i = 0; i < fallbackGateParts.Length; i++)
-                if (fallbackGateParts[i] != null)
-                    fallbackGateParts[i].SetActive(i < fallbackGateInitiallyActive.Length && fallbackGateInitiallyActive[i]);
+        ResetGateState();
 
         RespawnOnBed();
         PlayerInteraction.RebuildRegistry();
@@ -547,6 +756,212 @@ public sealed class GraveyardStory : MonoBehaviour
         if (playerControls != null) playerControls.enabled = enabled;
         if (playerInteraction != null) playerInteraction.enabled = enabled;
         if (characterController != null) characterController.enabled = enabled;
+    }
+
+    private void CreateVideoOverlay()
+    {
+        GameObject canvasObject = new GameObject("Fullscreen Video Overlay", typeof(RectTransform), typeof(Canvas));
+        canvasObject.transform.SetParent(transform, false);
+        videoCanvas = canvasObject.GetComponent<Canvas>();
+        videoCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        videoCanvas.overrideSorting = true;
+        videoCanvas.sortingOrder = short.MaxValue;
+        videoCanvas.enabled = false;
+
+        GameObject imageObject = new GameObject("Video Image", typeof(RectTransform), typeof(RawImage));
+        imageObject.transform.SetParent(canvasObject.transform, false);
+        RectTransform rect = imageObject.GetComponent<RectTransform>();
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.one;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        videoOverlay = imageObject.GetComponent<RawImage>();
+        videoOverlay.raycastTarget = false;
+        videoOverlay.color = Color.white;
+    }
+
+    private void PrepareVideo(string resourcePath, out VideoPlayer video, out AudioSource audio, out RenderTexture target)
+    {
+        video = null;
+        audio = null;
+        target = null;
+        VideoClip clip = Resources.Load<VideoClip>(resourcePath);
+        if (clip == null)
+        {
+            Debug.LogWarning("Video Resources/" + resourcePath + " was not found; the original sequence will be used.", this);
+            return;
+        }
+        if (playerCamera == null)
+        {
+            Debug.LogWarning("No player camera was found for Resources/" + resourcePath + "; the original sequence will be used.", this);
+            return;
+        }
+
+        GameObject host = new GameObject("Prepared Video " + clip.name);
+        host.transform.SetParent(transform, false);
+        audio = host.AddComponent<AudioSource>();
+        audio.playOnAwake = false;
+        audio.loop = false;
+        audio.spatialBlend = 0f;
+        audio.volume = 1f;
+        int width = clip.width > 0 ? (int)clip.width : 1920;
+        int height = clip.height > 0 ? (int)clip.height : 1080;
+        target = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32)
+        {
+            name = clip.name + " Fullscreen Render Texture",
+            useMipMap = false,
+            autoGenerateMips = false
+        };
+        target.Create();
+        video = host.AddComponent<VideoPlayer>();
+        video.playOnAwake = false;
+        video.isLooping = false;
+        video.waitForFirstFrame = true;
+        video.skipOnDrop = true;
+        video.source = VideoSource.VideoClip;
+        video.clip = clip;
+        video.renderMode = VideoRenderMode.RenderTexture;
+        video.targetTexture = target;
+        video.sendFrameReadyEvents = true;
+        video.audioOutputMode = VideoAudioOutputMode.AudioSource;
+        video.controlledAudioTrackCount = 1;
+        video.EnableAudioTrack(0, true);
+        video.SetTargetAudioSource(0, audio);
+        video.errorReceived += OnVideoError;
+        video.loopPointReached += OnVideoFinished;
+        video.frameReady += OnVideoFrameReady;
+        video.Prepare();
+    }
+
+    private void OnVideoError(VideoPlayer source, string message)
+    {
+        failedVideos.Add(source);
+        Debug.LogWarning("Video " + source.name + " failed: " + message + "; the original sequence will be used.", this);
+    }
+
+    private void OnVideoFinished(VideoPlayer source)
+    {
+        finishedVideos.Add(source);
+    }
+
+    private void OnVideoFrameReady(VideoPlayer source, long frame)
+    {
+        if (frame >= 0) renderedFrames.Add(source);
+    }
+
+    private IEnumerator PlayPreparedVideo(VideoPlayer video, AudioSource videoAudio)
+    {
+        if (video == null || videoAudio == null) yield break;
+        float elapsed = 0f;
+        while (!video.isPrepared && !failedVideos.Contains(video) && elapsed < 10f)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        if (!video.isPrepared || failedVideos.Contains(video))
+        {
+            Debug.LogWarning("Video " + video.name + " could not be prepared; the original sequence will be used.", this);
+            yield break;
+        }
+
+        finishedVideos.Remove(video);
+        renderedFrames.Remove(video);
+        videoOverlay.texture = video.targetTexture;
+        ConfigureVideoCrop(video.clip);
+        videoCanvas.enabled = true;
+        StopOtherGameAudio(videoAudio);
+        video.Play();
+        elapsed = 0f;
+        bool hasPicture = false;
+        while (!failedVideos.Contains(video) && elapsed < 5f)
+        {
+            if (renderedFrames.Contains(video))
+            {
+                yield return new WaitForEndOfFrame();
+                if (HasVisibleVideoPixels(video.targetTexture))
+                {
+                    hasPicture = true;
+                    break;
+                }
+            }
+            elapsed += 0.2f;
+            yield return new WaitForSecondsRealtime(0.2f);
+        }
+        if (!hasPicture)
+        {
+            failedVideos.Add(video);
+            video.Stop();
+            videoCanvas.enabled = false;
+            Debug.LogWarning("Video " + video.name + " did not render a frame; the original sequence will be used.", this);
+            yield break;
+        }
+        elapsed = 0f;
+        while (!finishedVideos.Contains(video) && !failedVideos.Contains(video) && elapsed < 180f)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        if (!finishedVideos.Contains(video))
+        {
+            video.Stop();
+            if (!failedVideos.Contains(video))
+                Debug.LogWarning("Video " + video.name + " did not finish; the original sequence will be used.", this);
+        }
+        else video.Stop();
+        videoCanvas.enabled = false;
+        videoOverlay.texture = null;
+    }
+
+    private void ConfigureVideoCrop(VideoClip clip)
+    {
+        float videoAspect = clip != null && clip.height > 0 ? (float)clip.width / clip.height : 16f / 9f;
+        float screenAspect = (float)Screen.width / Mathf.Max(Screen.height, 1);
+        Rect uv = new Rect(0f, 0f, 1f, 1f);
+        if (screenAspect > videoAspect)
+        {
+            uv.height = videoAspect / screenAspect;
+            uv.y = (1f - uv.height) * 0.5f;
+        }
+        else
+        {
+            uv.width = screenAspect / videoAspect;
+            uv.x = (1f - uv.width) * 0.5f;
+        }
+        videoOverlay.uvRect = uv;
+    }
+
+    private static bool HasVisibleVideoPixels(RenderTexture source)
+    {
+        if (source == null || !source.IsCreated()) return false;
+        RenderTexture probeTarget = RenderTexture.GetTemporary(8, 4, 0, RenderTextureFormat.ARGB32);
+        RenderTexture previous = RenderTexture.active;
+        Texture2D probe = new Texture2D(8, 4, TextureFormat.RGBA32, false, false);
+        try
+        {
+            Graphics.Blit(source, probeTarget);
+            RenderTexture.active = probeTarget;
+            probe.ReadPixels(new Rect(0, 0, 8, 4), 0, 0, false);
+            probe.Apply(false, false);
+            Color[] pixels = probe.GetPixels();
+            for (int i = 0; i < pixels.Length; i++)
+                if (Mathf.Max(pixels[i].r, Mathf.Max(pixels[i].g, pixels[i].b)) > 0.025f)
+                    return true;
+            return false;
+        }
+        finally
+        {
+            RenderTexture.active = previous;
+            RenderTexture.ReleaseTemporary(probeTarget);
+            Destroy(probe);
+        }
+    }
+
+    private static void StopOtherGameAudio(AudioSource videoAudio)
+    {
+        AudioSource[] sources = Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+        for (int i = 0; i < sources.Length; i++)
+            if (sources[i] != null && sources[i] != videoAudio)
+                sources[i].Stop();
     }
 
     private void CreateDeathGhost()
@@ -851,6 +1266,7 @@ public sealed class GraveyardStory : MonoBehaviour
 
     private void OnGUI()
     {
+        if (videoOverlayActive) return;
         EnsureStyles();
         if (deathSequenceActive || deathFinalScreen)
         {
